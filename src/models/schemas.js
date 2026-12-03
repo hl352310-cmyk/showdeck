@@ -1,0 +1,222 @@
+/**
+ * 数据模型与全局常量。
+ * 本文件只放「纯数据」：默认字段、键名、校验函数；不碰 localStorage，也不碰界面。
+ */
+
+// 统一存储键前缀（系统设计第 8 节第 2 条）
+export const STORAGE_PREFIX = 'drama_hub:'
+
+export const STORAGE_KEYS = {
+  RULES: `${STORAGE_PREFIX}rules`,
+  PROGRESS: `${STORAGE_PREFIX}progress`,
+  HISTORY: `${STORAGE_PREFIX}history`,
+  FOLLOWING: `${STORAGE_PREFIX}following`,
+  SETTINGS: `${STORAGE_PREFIX}settings`,
+}
+
+// 最多 5 条规则，搜索并发上限也是 5（系统设计第 8 节第 10 条）
+export const MAX_RULES = 5
+
+// 三处共用的合规文案：规则页横幅、设置页免责声明、README
+export const DISCLAIMER_TEXT =
+  '本应用不托管、不分发任何内容，仅提供规则解析与本地播放管理；请遵守相关法律法规。'
+
+/** 返回 ISO 8601 格式的时间字符串。 */
+export function nowIso() {
+  return new Date().toISOString()
+}
+
+/** 进度唯一键：dramaId:季:集（系统设计第 8 节第 7 条）。 */
+export function buildProgressKey(dramaId, season, episode) {
+  return `${dramaId}:${season}:${episode}`
+}
+
+/* ------------------------------------------------------------------ *
+ * 各实体默认字段
+ * ------------------------------------------------------------------ */
+
+export function createDefaultSearchSelector() {
+  return {
+    urlTemplate: '',
+    list: '',
+    title: '',
+    link: '',
+    cover: '',
+    year: '',
+    region: '',
+    version: '',
+  }
+}
+
+export function createDefaultDetailSelector() {
+  return {
+    seasons: '',
+    seasonTitle: '',
+    episodes: '',
+    episodeTitle: '',
+    episodeLink: '',
+  }
+}
+
+export function createDefaultPlaySelector() {
+  return {
+    videoSrc: '',
+  }
+}
+
+export function createDefaultSelectors() {
+  return {
+    search: createDefaultSearchSelector(),
+    detail: createDefaultDetailSelector(),
+    play: createDefaultPlaySelector(),
+  }
+}
+
+/** 一条规则的默认结构。id 与 createdAt 由 RuleService 在导入时补齐。 */
+export function createDefaultRule() {
+  return {
+    id: '',
+    name: '',
+    siteUrl: '',
+    enabled: true,
+    selectors: createDefaultSelectors(),
+    createdAt: '',
+  }
+}
+
+export function createDefaultEpisode() {
+  return { index: 0, title: '', detailUrl: '', playUrl: '' }
+}
+
+export function createDefaultSeason() {
+  return { index: 0, title: '', episodes: [] }
+}
+
+export function createDefaultDrama() {
+  return {
+    id: '',
+    title: '',
+    year: 0,
+    region: '',
+    version: '',
+    coverUrl: '',
+    detailUrl: '',
+    updateStatus: '',
+    following: false,
+    seasons: [],
+  }
+}
+
+export function createDefaultWatchProgress() {
+  return {
+    key: '',
+    dramaId: '',
+    season: 0,
+    episode: 0,
+    positionSeconds: 0,
+    durationSeconds: 0,
+    updatedAt: '',
+  }
+}
+
+export function createDefaultHistory() {
+  return {
+    dramaId: '',
+    title: '',
+    coverUrl: '',
+    season: 0,
+    episode: 0,
+    watchedAt: '',
+  }
+}
+
+export function createDefaultSettings() {
+  return {
+    rememberProgress: true,
+    showDisclaimer: true,
+    theme: 'light',
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 简单校验
+ * ------------------------------------------------------------------ */
+
+/** 判断一个值是不是「有内容的字符串」。 */
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+/** 判断一个值是不是普通对象（不是数组、不是 null）。 */
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * 校验一条规则，返回 { ok, msg }。
+ * 必填字段缺失时给出中文提示；选填字段（封面、地区等）允许留空。
+ */
+export function validateRule(rule) {
+  if (!isPlainObject(rule)) {
+    return { ok: false, msg: '规则内容必须是一个 JSON 对象。' }
+  }
+  if (!isNonEmptyString(rule.id)) {
+    return { ok: false, msg: '规则缺少 id 字段。' }
+  }
+  if (!isNonEmptyString(rule.name)) {
+    return { ok: false, msg: '规则缺少 name（名称）字段。' }
+  }
+  if (!isNonEmptyString(rule.siteUrl)) {
+    return { ok: false, msg: '规则缺少 siteUrl（站点地址）字段。' }
+  }
+
+  let parsedUrl
+  try {
+    parsedUrl = new URL(rule.siteUrl)
+  } catch (error) {
+    return { ok: false, msg: '站点地址格式不正确，请以 http:// 或 https:// 开头。' }
+  }
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    return { ok: false, msg: '站点地址只支持 http:// 或 https:// 开头。' }
+  }
+
+  if (!isPlainObject(rule.selectors)) {
+    return { ok: false, msg: '规则缺少 selectors（选择器）对象。' }
+  }
+
+  const search = rule.selectors.search
+  if (!isPlainObject(search)) {
+    return { ok: false, msg: '缺少 selectors.search（搜索选择器）。' }
+  }
+  if (!isNonEmptyString(search.urlTemplate)) {
+    return { ok: false, msg: '缺少 search.urlTemplate（搜索地址模板）。' }
+  }
+  if (!search.urlTemplate.includes('{keyword}')) {
+    return { ok: false, msg: '搜索地址模板必须包含 {keyword} 占位符。' }
+  }
+  for (const field of ['list', 'title', 'link']) {
+    if (!isNonEmptyString(search[field])) {
+      return { ok: false, msg: `缺少 search.${field}（搜索选择器）。` }
+    }
+  }
+
+  const detail = rule.selectors.detail
+  if (!isPlainObject(detail)) {
+    return { ok: false, msg: '缺少 selectors.detail（详情选择器）。' }
+  }
+  for (const field of ['seasons', 'episodes', 'episodeTitle', 'episodeLink']) {
+    if (!isNonEmptyString(detail[field])) {
+      return { ok: false, msg: `缺少 detail.${field}（详情选择器）。` }
+    }
+  }
+
+  const play = rule.selectors.play
+  if (!isPlainObject(play)) {
+    return { ok: false, msg: '缺少 selectors.play（播放选择器）。' }
+  }
+  if (!isNonEmptyString(play.videoSrc)) {
+    return { ok: false, msg: '缺少 play.videoSrc（播放地址选择器）。' }
+  }
+
+  return { ok: true, msg: '校验通过' }
+}

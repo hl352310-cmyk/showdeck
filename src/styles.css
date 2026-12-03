@@ -1,0 +1,353 @@
+/* 全局样式：先保证「能看、能用」，再逐步美化。类名统一 kebab-case。 */
+
+:root {
+  --color-bg: #f5f6f8;
+  --color-surface: #ffffff;
+  --color-text: #1f2430;
+  --color-text-muted: #6b7280;
+  --color-primary: #2563eb;
+  --color-primary-dark: #1d4ed8;
+  --color-border: #e5e7eb;
+  --color-danger: #dc2626;
+  --color-success: #15803d;
+  --color-warning-bg: #fff7ed;
+  --color-warning-border: #fed7aa;
+  --radius: 10px;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+button,
+textarea,
+input {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+/* 整体布局：顶部标题 + 中间内容 + 底部导航 */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  max-width: 760px;
+  margin: 0 auto;
+  background: var(--color-bg);
+}
+
+.app-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 16px 20px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.app-title {
+  margin: 0;
+  font-size: 20px;
+}
+
+.app-tagline {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.app-main {
+  flex: 1;
+  padding: 16px 20px 88px;
+}
+
+.bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  width: 100%;
+  max-width: 760px;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+  box-shadow: 0 -1px 6px rgba(0, 0, 0, 0.05);
+}
+
+.nav-item {
+  flex: 1;
+  padding: 12px 0;
+  color: var(--color-text-muted);
+  text-align: center;
+  text-decoration: none;
+  font-size: 14px;
+}
+
+.nav-item.is-active {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.nav-item:hover {
+  background: #f3f4f6;
+}
+
+/* 通用页面元素 */
+.page-header {
+  margin-bottom: 16px;
+}
+
+.page-header h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+
+.page-subtitle {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.panel {
+  margin-bottom: 16px;
+  padding: 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.panel h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+}
+
+.empty-state {
+  padding: 24px 16px;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius);
+  text-align: center;
+}
+
+.empty-state p {
+  margin: 4px 0;
+}
+
+/* 合规提示横幅：规则页顶部 */
+.disclaimer-banner {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius);
+  color: #9a3412;
+  font-size: 14px;
+}
+
+/* 表单与按钮 */
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.rule-input {
+  display: block;
+  width: 100%;
+  min-height: 180px;
+  padding: 10px 12px;
+  color: var(--color-text);
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font-family: Consolas, Monaco, 'Courier New', monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.rule-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.btn {
+  padding: 8px 14px;
+  color: var(--color-text);
+  background: #fff;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: #f3f4f6;
+}
+
+.btn-primary {
+  color: #fff;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.btn-primary:hover {
+  background: var(--color-primary-dark);
+}
+
+.btn-secondary {
+  color: var(--color-primary);
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.btn-small {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.btn-danger {
+  color: var(--color-danger);
+  border-color: #fecaca;
+}
+
+.btn-danger:hover {
+  background: #fef2f2;
+}
+
+/* 提示消息 */
+.message {
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.message-info {
+  color: var(--color-text-muted);
+  background: #f3f4f6;
+}
+
+.message-success {
+  color: var(--color-success);
+  background: #f0fdf4;
+}
+
+.message-error {
+  color: var(--color-danger);
+  background: #fef2f2;
+}
+
+/* 规则列表 */
+.rule-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.rule-item:last-child {
+  border-bottom: none;
+}
+
+.rule-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rule-name {
+  font-size: 15px;
+}
+
+.rule-site {
+  color: var(--color-text-muted);
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.rule-status {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.rule-status.is-on {
+  color: var(--color-success);
+  background: #dcfce7;
+}
+
+.rule-status.is-off {
+  color: var(--color-text-muted);
+  background: #f3f4f6;
+}
+
+.rule-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 兜底错误页 */
+.error-fallback {
+  max-width: 520px;
+  margin: 64px auto;
+  padding: 24px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  text-align: center;
+}
+
+/* 小屏适配 */
+@media (max-width: 480px) {
+  .app-main {
+    padding: 12px 12px 80px;
+  }
+
+  .app-header {
+    padding: 12px;
+  }
+
+  .app-tagline {
+    font-size: 12px;
+  }
+
+  .rule-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

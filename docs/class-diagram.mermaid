@@ -1,0 +1,152 @@
+classDiagram
+    %% ============ 数据实体（前端本地存储） ============
+    class Rule {
+        +string id
+        +string name
+        +string siteUrl
+        +boolean enabled
+        +Selectors selectors
+        +string createdAt
+        +validate() Result
+    }
+    class Selectors {
+        +SearchSelector search
+        +DetailSelector detail
+        +PlaySelector play
+    }
+    class SearchSelector {
+        +string urlTemplate
+        +string list
+        +string title
+        +string link
+        +string cover
+        +string year
+        +string region
+        +string version
+    }
+    class DetailSelector {
+        +string seasons
+        +string seasonTitle
+        +string episodes
+        +string episodeTitle
+        +string episodeLink
+    }
+    class PlaySelector {
+        +string videoSrc
+    }
+    class Drama {
+        +string id
+        +string title
+        +number year
+        +string region
+        +string version
+        +string coverUrl
+        +string detailUrl
+        +string updateStatus
+        +boolean following
+        +List~Season~ seasons
+    }
+    class Season {
+        +number index
+        +string title
+        +List~Episode~ episodes
+    }
+    class Episode {
+        +number index
+        +string title
+        +string detailUrl
+        +string playUrl
+    }
+    class WatchProgress {
+        +string key
+        +string dramaId
+        +number season
+        +number episode
+        +number positionSeconds
+        +number durationSeconds
+        +string updatedAt
+    }
+    class History {
+        +string dramaId
+        +string title
+        +string coverUrl
+        +number season
+        +number episode
+        +string watchedAt
+    }
+    class AppSettings {
+        +boolean rememberProgress
+        +boolean showDisclaimer
+        +string theme
+    }
+
+    %% ============ 服务类 ============
+    class RuleService {
+        +importFromJson(text) Rule
+        +list() List~Rule~
+        +toggle(id) void
+        +remove(id) void
+        +validate(rule) Result
+    }
+    class ContentService {
+        +search(keyword, rules) Promise
+        +getDetail(drama, rule) Promise~Drama~
+        +resolvePlayUrl(episode, rule) Promise~string~
+    }
+    class ProgressService {
+        +save(progress) void
+        +get(key) WatchProgress
+        +listRecent() List~History~
+        +markFollowing(dramaId) void
+    }
+    class Storage {
+        +get(key, fallback) any
+        +set(key, value) void
+        +remove(key) void
+    }
+    class ApiClient {
+        +get(path, params) Promise~ApiResponse~
+    }
+    class ServerRoutes {
+        +search(q, rule) ApiResponse
+        +detail(url, rule) ApiResponse
+        +play(url, rule) ApiResponse
+        +health() ApiResponse
+    }
+    class Parser {
+        +parseSearch(html, rule) List~Drama~
+        +parseDetail(html, rule) List~Season~
+        +parsePlay(html, rule) string
+    }
+    class Fetcher {
+        +get(url) Promise~string~
+    }
+    class ApiResponse {
+        +number code
+        +any data
+        +string message
+    }
+
+    %% ============ 关系 ============
+    Rule "1" *-- "1" Selectors : 包含
+    Selectors "1" *-- "1" SearchSelector
+    Selectors "1" *-- "1" DetailSelector
+    Selectors "1" *-- "1" PlaySelector
+    Drama "1" *-- "0..*" Season : 拥有
+    Season "1" *-- "0..*" Episode : 拥有
+    WatchProgress ..> Episode : 按 季:集 定位
+    History ..> Drama : 指向最近观看
+
+    RuleService ..> Rule : 增删改查
+    RuleService ..> Storage : 持久化
+    ProgressService ..> Storage : 持久化
+    ProgressService ..> WatchProgress : 存取
+    ProgressService ..> History : 汇总
+    ContentService ..> Rule : 读取启用规则
+    ContentService ..> ApiClient : 调用后端
+    ContentService ..> Drama : 返回结果
+    ApiClient ..> ServerRoutes : HTTP
+    ServerRoutes ..> Parser : 解析页面
+    ServerRoutes ..> ApiResponse : 统一响应
+    Parser ..> Fetcher : 抓取 HTML
+    Parser ..> Rule : 依据选择器

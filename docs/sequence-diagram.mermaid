@@ -1,0 +1,93 @@
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant RP as 规则管理页 RulesPage
+    participant RS as RuleService
+    participant ST as Storage(localStorage)
+    participant HP as 首页 HomePage
+    participant CS as ContentService
+    participant AC as ApiClient
+    participant SRV as 后端 ServerRoutes
+    participant FT as Fetcher
+    participant PS as Parser(cheerio)
+    participant GS as ProgressService
+    participant DP as 详情页 DetailPage
+    participant PL as 播放器页 PlayerPage
+
+    Note over U,RP: 1) 导入规则（应用不内置任何站点）
+    U->>RP: 粘贴/选择示例规则 JSON
+    RP->>RS: importFromJson(text)
+    RS->>RS: validate(rule) 字段校验
+    alt 校验失败
+        RS-->>RP: {ok:false, msg:"中文错误提示"}
+        RP-->>U: 显示错误，不保存
+    else 校验通过
+        RS->>ST: set("drama_hub:rules", rules)
+        RS-->>RP: Rule(enabled=true)
+        RP-->>U: 显示「已导入 1 条规则」
+    end
+
+    Note over U,HP: 2) 搜索（基于已启用规则）
+    U->>HP: 输入剧名并点击搜索
+    HP->>CS: search(keyword, enabledRules)
+    loop 每条启用规则（最多 5 条）
+        CS->>AC: GET /api/search?q= keyword &rule= rule
+        AC->>SRV: HTTP 请求
+        SRV->>FT: get(搜索 URL 模板)
+        FT-->>SRV: HTML
+        SRV->>PS: parseSearch(html, rule)
+        PS-->>SRV: Drama[]（含年份/地区/版本）
+        SRV-->>AC: {code:0, data:Drama[], message:"ok"}
+        AC-->>CS: ApiResponse
+    end
+    CS-->>HP: 合并后的 Drama[]
+    alt 结果为空
+        HP-->>U: 「没有找到相关剧集，请检查规则」
+    else 有结果
+        HP-->>U: 显示剧集卡片（封面/标题/地区/版本）
+    end
+
+    Note over U,DP: 3) 进入详情（剧→季→集）
+    U->>HP: 点击某部剧
+    HP->>DP: 路由跳转 /detail/:id
+    DP->>CS: getDetail(drama, rule)
+    CS->>AC: GET /api/detail?url= detailUrl
+    AC->>SRV: HTTP 请求
+    SRV->>FT: get(详情页 URL)
+    FT-->>SRV: HTML
+    SRV->>PS: parseDetail(html, rule)
+    PS-->>SRV: Season[] + Episode[]
+    SRV-->>AC: {code:0, data:Season[], message:"ok"}
+    AC-->>CS: ApiResponse
+    CS-->>DP: Drama(含 seasons)
+    DP-->>U: 季 Tab + 分集列表 +「我在追」按钮
+
+    Note over U,PL: 4) 播放某集
+    U->>DP: 点「我在追」，再点某一集
+    DP->>GS: markFollowing(dramaId)
+    GS->>ST: set("drama_hub:following", ids)
+    DP->>PL: 路由跳转 /play/:dramaId/:s/:e
+    PL->>CS: resolvePlayUrl(episode, rule)
+    CS->>AC: GET /api/play?url= episode.detailUrl
+    AC->>SRV: HTTP 请求
+    SRV->>FT: get(播放页 URL)
+    FT-->>SRV: HTML
+    SRV->>PS: parsePlay(html, rule)
+    PS-->>SRV: 视频直链 playUrl
+    SRV-->>AC: {code:0, data:playUrl, message:"ok"}
+    AC-->>CS: ApiResponse
+    CS-->>PL: playUrl
+    PL->>PL: video 播放，定时器记录 positionSeconds
+
+    Note over U,HP: 5) 退出记录进度 → 首页续看
+    U->>PL: 返回 / 关闭页面
+    PL->>GS: save(WatchProgress{key:"dramaId:s:e", positionSeconds...})
+    GS->>ST: set("drama_hub:progress", map)
+    GS->>ST: set("drama_hub:history", recentList)
+    GS-->>PL: 已保存（若 settings.rememberProgress=false 则跳过）
+    U->>HP: 回到首页
+    HP->>GS: listRecent() + get(key)
+    GS->>ST: get 进度/历史
+    ST-->>GS: 本地数据
+    GS-->>HP: History[] + WatchProgress
+    HP-->>U: 「继续观看」卡片，点击回到该集该分钟

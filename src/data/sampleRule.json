@@ -1,0 +1,29 @@
+{
+  "id": "rule_demo",
+  "name": "示例规则（请改成你自己的站点）",
+  "siteUrl": "https://example.com",
+  "enabled": true,
+  "selectors": {
+    "search": {
+      "urlTemplate": "{site}/search?q={keyword}",
+      "list": ".result-item",
+      "title": "h3 a",
+      "link": "h3 a@href",
+      "cover": "img@src",
+      "year": ".meta .year",
+      "region": ".meta .region",
+      "version": ".meta .version"
+    },
+    "detail": {
+      "seasons": ".season-tab",
+      "seasonTitle": "text",
+      "episodes": ".episode-item",
+      "episodeTitle": "a@text",
+      "episodeLink": "a@href"
+    },
+    "play": {
+      "videoSrc": "video@src"
+    }
+  },
+  "createdAt": "2026-01-01T00:00:00Z"
+}
