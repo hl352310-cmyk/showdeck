@@ -1,13 +1,23 @@
 import React, { memo, useState } from 'react'
+import { formatEpisodeLabel, formatPercent } from '../utils/format.js'
 
-/** 剧集卡片：封面 + 标题 + 年份/地区/版本消歧信息。用 memo 减少列表重渲染。 */
-function DramaCard({ drama, onClick }) {
+/**
+ * 剧集卡片：封面 + 标题 + 年份/地区/版本消歧信息。
+ * 传入 progress 时额外显示「已看」角标与进度百分比；不传则与 T2 表现一致。
+ * 用 memo 减少列表重渲染。
+ */
+function DramaCard({ drama, onClick, progress = null }) {
   const [coverFailed, setCoverFailed] = useState(false)
   const meta = [
     drama.year ? `${drama.year} 年` : '',
     drama.region || '',
     drama.version || '',
   ].filter(Boolean)
+
+  const hasProgress = progress !== null && typeof progress === 'object'
+  const percent = hasProgress ? formatPercent(progress.percent) : 0
+  const watched = Boolean(hasProgress && (progress.completed || percent >= 95))
+  const showProgressBar = Boolean(hasProgress && !watched && percent > 0)
 
   function handleClick() {
     if (typeof onClick === 'function') {
@@ -17,7 +27,7 @@ function DramaCard({ drama, onClick }) {
 
   return (
     <button type="button" className="drama-card" onClick={handleClick} aria-label={`查看《${drama.title}》详情`}>
-      <div className="drama-card-cover">
+      <div className={`drama-card-cover${showProgressBar ? ' has-progress' : ''}`}>
         {drama.coverUrl && !coverFailed ? (
           <img
             className="drama-card-image"
@@ -32,10 +42,22 @@ function DramaCard({ drama, onClick }) {
             <span>{drama.title.slice(0, 1)}</span>
           </div>
         )}
+        {watched ? <span className="drama-card-watched">✓ 已看</span> : null}
         {drama.updateStatus ? <span className="drama-card-badge">{drama.updateStatus}</span> : null}
+        {showProgressBar ? (
+          <div className="drama-card-progress" aria-label={`已观看 ${percent}%`}>
+            <span className="drama-card-progress-bar"><i style={{ width: `${percent}%` }} /></span>
+            <span className="drama-card-progress-text">{percent}%</span>
+          </div>
+        ) : null}
       </div>
       <div className="drama-card-body">
         <span className="drama-card-title" title={drama.title}>{drama.title}</span>
+        {hasProgress ? (
+          <span className={`drama-card-episode${watched ? ' is-watched' : ''}`}>
+            {formatEpisodeLabel(progress.season, progress.episode)} · {watched ? '已看完' : `${percent}%`}
+          </span>
+        ) : null}
         {meta.length > 0 ? (
           <span className="drama-card-meta">
             {meta.map((item) => (

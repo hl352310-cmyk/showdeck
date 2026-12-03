@@ -1,10 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import DramaCard from '../components/DramaCard.jsx'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
+import progressService from '../services/progressService.js'
+import settingsService from '../services/settingsService.js'
+import { findEpisode } from '../utils/episodes.js'
+import { formatEpisodeLabel, formatTime } from '../utils/format.js'
 
-/** 首页：300ms 防抖搜索 + 结果卡片 + 加载 / 空 / 错误 / 降级提示。 */
+/** 首页：300ms 防抖搜索 +「继续观看 / 我在追」+ 加载 / 空 / 错误 / 降级提示。 */
 export default function HomePage() {
   const navigate = useNavigate()
   const [input, setInput] = useState('')
@@ -14,6 +18,10 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [hasSearched, setHasSearched] = useState(false)
+  const [localNotice, setLocalNotice] = useState('')
+  const [following, setFollowing] = useState(() => progressService.listFollowing())
+  const [recent, setRecent] = useState(() => progressService.listRecent(12))
+  const [rememberProgress, setRememberProgress] = useState(() => settingsService.isRememberProgress())
 
   const requestSeq = useRef(0)
   const lastQuery = useRef('')
@@ -25,6 +33,23 @@ export default function HomePage() {
     }, 300)
     return () => clearTimeout(timer)
   }, [input])
+
+  /** 从本地重新读取追剧 / 续看数据，不触发任何网络请求。 */
+  const refreshLocal = useCallback(() => {
+    setFollowing(progressService.listFollowing())
+    setRecent(progressService.listRecent(12))
+    setRememberProgress(settingsService.isRememberProgress())
+  }, [])
+
+  useEffect(() => {
+    refreshLocal()
+    window.addEventListener('focus', refreshLocal)
+    window.addEventListener('storage', refreshLocal)
+    return () => {
+      window.removeEventListener('focus', refreshLocal)
+      window.removeEventListener('storage', refreshLocal)
+    }
+  }, [refreshLocal])
 
   const runSearch = useCallback(async (text, force = false) => {
     if (!text) {
@@ -101,12 +126,73 @@ export default function HomePage() {
     })
   }
 
+  /** 从「我在追」进入详情：优先用标记时存的信息，缺的从搜索缓存补。 */
+  function handleOpenFollowing(item) {
+    const cached = contentService.getCachedDrama(item.dramaId)
+    const drama = {
+      ...(cached || {}),
+      id: item.dramaId,
+      title: item.title || (cached && cached.title) || '未命名剧集',
+      coverUrl: item.coverUrl || (cached && cached.coverUrl) || '',
+      updateStatus: item.updateStatus || (cached && cached.updateStatus) || '',
+    }
+    navigate(`/detail/${encodeURIComponent(item.dramaId)}`, {
+      state: { drama, ruleId: item.ruleId || (cached && cached.ruleId) || '' },
+    })
+  }
+
+  /**
+   * 继续观看：带着播放上下文直达播放器。
+   * 上下文可能来自进度里保存的快照，也可能来自搜索缓存；都没有则退回详情页。
+   */
+  function handleContinue(entry) {
+    setLocalNotice('')
+    const cached = contentService.getCachedDrama(entry.dramaId)
+    const cachedRule = contentService.getCachedRule(entry.dramaId)
+    let source = entry.context
+
+    if (!source || typeof source !== 'object' || !findEpisode(source.seasons, entry.season, entry.episode)) {
+      if (cached && findEpisode(cached.seasons, entry.season, entry.episode)) {
+        source = {
+          dramaId: entry.dramaId,
+          ruleId: cachedRule ? cachedRule.id : cached.ruleId || '',
+          drama: cached,
+          seasons: cached.seasons,
+        }
+      } else {
+        source = null
+      }
+    }
+
+    if (!source) {
+      setLocalNotice('这一集的播放信息已过期，已带你回到详情页，请重新进入。')
+      navigate(`/detail/${encodeURIComponent(entry.dramaId)}`)
+      return
+    }
+
+    const context = {
+      ...source,
+      dramaId: entry.dramaId,
+      ruleId: source.ruleId || (cachedRule ? cachedRule.id : ''),
+      drama: source.drama || cached,
+      seasons: source.seasons,
+      episode: findEpisode(source.seasons, entry.season, entry.episode),
+    }
+    contentService.savePlaybackContext(context)
+    navigate(`/play/${encodeURIComponent(entry.dramaId)}/${entry.season}/${entry.episode}`, {
+      state: context,
+    })
+  }
+
   function handleRetry() {
     const text = input.trim()
     if (text) {
       runSearch(text, true)
     }
   }
+
+  const recentMap = useMemo(() => new Map(recent.map((item) => [item.dramaId, item])), [recent])
+  const showLibrary = query === ''
 
   return (
     <div className="page home-page">
@@ -135,6 +221,8 @@ export default function HomePage() {
         </button>
       </form>
 
+      {localNotice ? <p className="message message-info" role="status">{localNotice}</p> : null}
+
       {error ? (
         <div className="message message-error error-banner" role="alert">
           <span>{error}</span>
@@ -148,6 +236,97 @@ export default function HomePage() {
             <p className="warning-item" key={warning}>{warning}</p>
           ))}
         </div>
+      ) : null}
+
+      {showLibrary ? (
+        <section className="home-section">
+          <div className="home-section-header">
+            <h2>继续观看</h2>
+            <span className="section-hint">
+              {rememberProgress ? '点卡片回到上次那一分钟' : '已关闭播放记忆，将从头播放'}
+            </span>
+          </div>
+          {recent.length > 0 ? (
+            <div className="continue-grid">
+              {recent.map((entry) => (
+                <button
+                  type="button"
+                  className="continue-card"
+                  key={entry.dramaId}
+                  onClick={() => handleContinue(entry)}
+                  aria-label={`继续观看《${entry.title || entry.dramaId}》`}
+                >
+                  <div className="continue-cover">
+                    {entry.coverUrl ? (
+                      <img src={entry.coverUrl} alt="" loading="lazy" decoding="async" />
+                    ) : (
+                      <span aria-hidden="true">{(entry.title || entry.dramaId).slice(0, 1)}</span>
+                    )}
+                  </div>
+                  <div className="continue-info">
+                    <span className="continue-title" title={entry.title}>{entry.title || '未命名剧集'}</span>
+                    <span className="continue-meta">
+                      {formatEpisodeLabel(entry.season, entry.episode)} ·{' '}
+                      {entry.completed ? '已看完' : `${formatTime(entry.positionSeconds)} / ${formatTime(entry.durationSeconds)}`}
+                    </span>
+                    <span className="continue-bar" aria-hidden="true">
+                      <i style={{ width: `${entry.percent || 0}%` }} />
+                    </span>
+                  </div>
+                  <span className="continue-play" aria-hidden="true">
+                    <svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z" /></svg>
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-state empty-compact">
+              <p className="empty-title">还没有观看记录</p>
+              <p>看一集之后，这里会帮你记住看到哪里，随时一键续看。</p>
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      {showLibrary ? (
+        <section className="home-section">
+          <div className="home-section-header">
+            <h2>我在追</h2>
+            <span className="section-hint">{following.length > 0 ? `${following.length} 部剧` : '在详情页点「我在追」即可收藏'}</span>
+          </div>
+          {following.length > 0 ? (
+            <div className="drama-grid">
+              {following.map((item) => {
+                const cached = contentService.getCachedDrama(item.dramaId)
+                const progress = recentMap.get(item.dramaId) || null
+                const drama = {
+                  ...(cached || {}),
+                  id: item.dramaId,
+                  title: item.title || (cached && cached.title) || '未命名剧集',
+                  coverUrl: item.coverUrl || (cached && cached.coverUrl) || '',
+                  year: item.year || (cached && cached.year) || 0,
+                  region: item.region || (cached && cached.region) || '',
+                  version: item.version || (cached && cached.version) || '',
+                  updateStatus: item.updateStatus || (cached && cached.updateStatus) || '',
+                  ruleId: item.ruleId || (cached && cached.ruleId) || '',
+                }
+                return (
+                  <DramaCard
+                    key={item.dramaId}
+                    drama={drama}
+                    progress={progress}
+                    onClick={handleOpenFollowing}
+                  />
+                )
+              })}
+            </div>
+          ) : (
+            <div className="empty-state empty-compact">
+              <p className="empty-title">还没有在追的剧</p>
+              <p>搜到剧后进入详情页，点一下「我在追」，它就会出现在这里。</p>
+            </div>
+          )}
+        </section>
       ) : null}
 
       {hasSearched && !error ? (
@@ -186,7 +365,7 @@ export default function HomePage() {
         </div>
       ) : null}
 
-      {!hasSearched ? (
+      {!hasSearched && showLibrary && following.length === 0 && recent.length === 0 ? (
         <div className="empty-state home-guide">
           <p className="empty-title">从一条规则开始</p>
           <p>先到「规则」页载入示例规则，再改成你自己的站点；回到这里输入剧名即可搜索。</p>

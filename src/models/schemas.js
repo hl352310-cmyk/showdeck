@@ -134,7 +134,8 @@ export function createDefaultSettings() {
   return {
     rememberProgress: true,
     showDisclaimer: true,
-    theme: 'light',
+    // 与 App 的初始主题保持一致：没有设置过时默认深色
+    theme: 'dark',
   }
 }
 

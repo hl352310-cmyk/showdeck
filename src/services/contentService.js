@@ -62,6 +62,24 @@ export function getCachedRule(id) {
 }
 
 /**
+ * 把详情页解析出的季 / 集回填到搜索缓存，供首页「继续观看」直接跳到播放器。
+ * 只更新已有剧目，不改变缓存顺序；没有对应缓存时安安静静跳过。
+ */
+export function rememberDetail(drama) {
+  if (!drama || typeof drama.id !== 'string' || drama.id === '' || !Array.isArray(drama.seasons)) {
+    return false
+  }
+  const cache = readCache()
+  const entry = cache[drama.id]
+  if (!entry || !entry.drama || typeof entry.drama !== 'object') {
+    return false
+  }
+  entry.drama = { ...entry.drama, seasons: drama.seasons }
+  cache[drama.id] = entry
+  return storage.set(CACHE_KEY, cache)
+}
+
+/**
  * 搜索：并发请求最多 5 条启用规则，跳过失败规则。
  * 返回 Drama[]；数组上附带 warnings（中文降级提示）和 failedRules 两个辅助字段。
  */
@@ -170,6 +188,7 @@ const contentService = {
   resolvePlayUrl,
   getCachedDrama,
   getCachedRule,
+  rememberDetail,
   savePlaybackContext,
   loadPlaybackContext,
 }

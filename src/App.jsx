@@ -4,6 +4,7 @@ import HomePage from './pages/HomePage.jsx'
 import DetailPage from './pages/DetailPage.jsx'
 import PlayerPage from './pages/PlayerPage.jsx'
 import RulesPage from './pages/RulesPage.jsx'
+import SettingsPage from './pages/SettingsPage.jsx'
 import storage from './services/storage.js'
 import { STORAGE_KEYS } from './models/schemas.js'
 
@@ -42,22 +43,6 @@ class AppErrorBoundary extends Component {
     }
     return this.props.children
   }
-}
-
-/** 设置页仍是 T4 占位；这里保留中文提示而不是空白。 */
-function SettingsPage() {
-  return (
-    <div className="page placeholder-page">
-      <header className="page-header">
-        <h1>设置</h1>
-        <p className="page-subtitle">播放记忆与免责声明（后续任务实现）</p>
-      </header>
-      <div className="empty-state">
-        <p>这个页面还在搭建中，马上就来。</p>
-        <p>本应用不托管、不分发任何内容，仅提供规则解析与本地播放管理。</p>
-      </div>
-    </div>
-  )
 }
 
 // 详情页与播放页从搜索结果进入，底部只放三个主入口。

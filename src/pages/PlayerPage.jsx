@@ -2,20 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
-import storage from '../services/storage.js'
-import { buildProgressKey, nowIso, STORAGE_KEYS } from '../models/schemas.js'
+import progressService from '../services/progressService.js'
+import { buildProgressKey } from '../models/schemas.js'
+import { flattenEpisodes } from '../utils/episodes.js'
+import { formatTime } from '../utils/format.js'
 
-/** 把秒数格式化成 mm:ss / h:mm:ss。 */
-function formatTime(seconds) {
-  const value = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0
-  const hours = Math.floor(value / 3600)
-  const minutes = Math.floor((value % 3600) / 60)
-  const secs = value % 60
-  const pad = (num) => String(num).padStart(2, '0')
-  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${pad(minutes)}:${pad(secs)}`
-}
-
-/** 播放器：原生 video + 自定义播放/暂停、进度条、上下集；退出/切集保存秒数进度。 */
+/**
+ * 播放器：原生 video + 自定义播放/暂停、进度条、上下集。
+ * 进度只在退出 / 暂停 / 切集 / 播完时写盘；timeupdate 仅更新内存位置。
+ */
 export default function PlayerPage() {
   const params = useParams()
   const location = useLocation()
@@ -42,15 +37,8 @@ export default function PlayerPage() {
 
   /** 所有分集拍平，方便上一集 / 下一集跨季跳转。 */
   const flatEpisodes = useMemo(() => {
-    const list = []
     const source = (context && context.seasons) || (drama && drama.seasons) || []
-    source.forEach((season) => {
-      const episodes = Array.isArray(season.episodes) ? season.episodes : []
-      episodes.forEach((episode) => {
-        list.push({ ...episode, season: season.index || 1 })
-      })
-    })
-    return list
+    return flattenEpisodes(source)
   }, [context, drama])
 
   const currentIndex = flatEpisodes.findIndex(
@@ -63,6 +51,7 @@ export default function PlayerPage() {
         ? { ...context.episode, season: seasonNumber }
         : null
 
+  const seasons = (context && context.seasons) || (drama && drama.seasons) || []
   const progressKey = buildProgressKey(dramaId, seasonNumber, episodeNumber)
   const videoRef = useRef(null)
   const positionRef = useRef(0)
@@ -70,6 +59,10 @@ export default function PlayerPage() {
   const lastRenderedSecond = useRef(-1)
   const savedProgressRef = useRef(null)
   const persistRef = useRef(null)
+
+  // 每次渲染都保存一份「当前集」快照，切集 / 卸载时绝不会写错进度键。
+  const currentRef = useRef({})
+  currentRef.current = { dramaId, seasonNumber, episodeNumber, rule, drama, seasons, currentEpisode }
 
   const [playUrl, setPlayUrl] = useState('')
   const [loading, setLoading] = useState(Boolean(currentEpisode && rule))
@@ -79,45 +72,34 @@ export default function PlayerPage() {
   const [duration, setDuration] = useState(0)
   const [notice, setNotice] = useState('')
 
-  /** 读取该集已存进度（单位秒）。 */
-  useEffect(() => {
-    try {
-      const all = storage.get(STORAGE_KEYS.PROGRESS, {})
-      const value = all && typeof all === 'object' && !Array.isArray(all) ? all[progressKey] : null
-      savedProgressRef.current = value && typeof value === 'object' ? value : null
-    } catch (storageError) {
-      savedProgressRef.current = null
-    }
-  }, [progressKey])
-
-  /** 保存进度：只在暂停 / 切集 / 离开时调用，绝不每秒写 localStorage。 */
-  function persistProgress() {
+  /** 保存当前集进度：只在暂停 / 切集 / 离开 / 播完时调用。 */
+  function persistCurrent() {
+    const snap = currentRef.current
     const position = Math.max(0, Math.floor(positionRef.current || 0))
     const total = Math.max(0, Math.floor(durationRef.current || 0))
-    if (!dramaId || position <= 0) {
+    if (!snap.dramaId || (position <= 0 && total <= 0)) {
       return true
     }
-    try {
-      const all = storage.get(STORAGE_KEYS.PROGRESS, {})
-      const map = all && typeof all === 'object' && !Array.isArray(all) ? all : {}
-      map[progressKey] = {
-        key: progressKey,
-        dramaId,
-        season: seasonNumber,
-        episode: episodeNumber,
-        positionSeconds: position,
-        durationSeconds: total,
-        updatedAt: nowIso(),
-      }
-      return storage.set(STORAGE_KEYS.PROGRESS, map)
-    } catch (storageError) {
-      console.warn('保存观看进度失败：', storageError)
-      return false
-    }
+    return progressService.save({
+      dramaId: snap.dramaId,
+      season: snap.seasonNumber,
+      episode: snap.episodeNumber,
+      positionSeconds: position,
+      durationSeconds: total,
+      title: snap.drama && snap.drama.title ? snap.drama.title : '',
+      coverUrl: snap.drama && snap.drama.coverUrl ? snap.drama.coverUrl : '',
+      context: {
+        dramaId: snap.dramaId,
+        ruleId: snap.rule ? snap.rule.id : '',
+        drama: snap.drama,
+        seasons: snap.seasons,
+        episode: snap.currentEpisode,
+      },
+    })
   }
 
-  // 始终让 cleanup 调用「当前这一集」的保存函数，避免切集后写错进度键。
-  persistRef.current = persistProgress
+  // cleanup 永远调用「当前这一集」的保存函数。
+  persistRef.current = persistCurrent
 
   // 关闭页面 / 卸载组件时保存最后位置。
   useEffect(() => {
@@ -134,6 +116,11 @@ export default function PlayerPage() {
       }
     }
   }, [])
+
+  /** 读取该集已存进度；关闭「记住播放进度」时 progressService 返回 null。 */
+  useEffect(() => {
+    savedProgressRef.current = progressService.get(progressKey)
+  }, [progressKey])
 
   /** 解析播放直链。 */
   useEffect(() => {
@@ -222,8 +209,8 @@ export default function PlayerPage() {
         setError('浏览器阻止了播放，请再点一次播放按钮。')
       })
     } else {
+      // pause 事件里统一落盘，避免这里再写一次
       video.pause()
-      persistProgress()
     }
   }
 
@@ -248,13 +235,16 @@ export default function PlayerPage() {
     if (!target) {
       return
     }
-    persistProgress()
+    persistCurrent()
+    // 清掉内存位置，避免新的一集误用上一集的秒数
+    positionRef.current = 0
+    durationRef.current = 0
     const nextContext = {
       ...(context || {}),
       dramaId,
       ruleId: rule ? rule.id : '',
       drama,
-      seasons: (context && context.seasons) || (drama && drama.seasons) || [],
+      seasons,
       episode: target,
     }
     contentService.savePlaybackContext(nextContext)
@@ -290,6 +280,7 @@ export default function PlayerPage() {
       <div className="player-stage">
         {playUrl ? (
           <video
+            key={progressKey}
             ref={videoRef}
             className="player-video"
             src={playUrl}
@@ -306,11 +297,13 @@ export default function PlayerPage() {
             onPlay={() => setPlaying(true)}
             onPause={() => {
               setPlaying(false)
-              persistProgress()
+              persistCurrent()
             }}
             onEnded={() => {
               setPlaying(false)
-              persistProgress()
+              positionRef.current = durationRef.current
+              setCurrentTime(Math.floor(durationRef.current))
+              persistCurrent()
             }}
             onError={() => setError('视频加载失败，请检查播放地址是否可访问或规则是否过期。')}
           />
