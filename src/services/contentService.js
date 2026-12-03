@@ -1,0 +1,176 @@
+import apiClient from '../api/client.js'
+import storage from './storage.js'
+
+/**
+ * 内容服务：组合 ApiClient，负责搜索 / 详情 / 播放地址解析。
+ * 每条启用规则独立请求，坏规则跳过并把中文提示挂在结果数组的 warnings 上。
+ */
+
+const MAX_RULES_PER_SEARCH = 5
+const CACHE_KEY = 'drama_hub:catalog-cache'
+const CONTEXT_KEY = 'drama_hub:playback-context'
+const CACHE_LIMIT = 60
+
+/** 读取缓存表（永远是普通对象）。 */
+function readCache() {
+  const value = storage.get(CACHE_KEY, {})
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+}
+
+/** 把搜索结果写入本地缓存，供详情页刷新后仍能找到剧与对应规则。 */
+function rememberDramas(items, rules) {
+  try {
+    const cache = readCache()
+    const ruleMap = new Map(rules.map((rule) => [rule.id, rule]))
+    items.forEach((drama) => {
+      const rule = ruleMap.get(drama.ruleId)
+      cache[drama.id] = {
+        id: drama.id,
+        drama,
+        ruleId: drama.ruleId,
+        rule: rule ? { id: rule.id, name: rule.name, siteUrl: rule.siteUrl, enabled: rule.enabled, selectors: rule.selectors } : null,
+        cachedAt: new Date().toISOString(),
+      }
+    })
+    const entries = Object.values(cache).sort((a, b) => String(b.cachedAt).localeCompare(String(a.cachedAt)))
+    const trimmed = {}
+    entries.slice(0, CACHE_LIMIT).forEach((entry) => {
+      trimmed[entry.id] = entry
+    })
+    storage.set(CACHE_KEY, trimmed)
+  } catch (error) {
+    console.warn('搜索缓存写入失败，不影响本次搜索：', error)
+  }
+}
+
+/** 按 id 读取最近搜索到的剧（刷新页面也能进详情页）。 */
+export function getCachedDrama(id) {
+  if (typeof id !== 'string' || id === '') {
+    return null
+  }
+  const entry = readCache()[id]
+  return entry && entry.drama ? entry.drama : null
+}
+
+/** 按 id 读取这部剧对应的规则。 */
+export function getCachedRule(id) {
+  if (typeof id !== 'string' || id === '') {
+    return null
+  }
+  const entry = readCache()[id]
+  return entry && entry.rule ? entry.rule : null
+}
+
+/**
+ * 搜索：并发请求最多 5 条启用规则，跳过失败规则。
+ * 返回 Drama[]；数组上附带 warnings（中文降级提示）和 failedRules 两个辅助字段。
+ */
+export async function search(keyword, rules = []) {
+  const text = typeof keyword === 'string' ? keyword.trim() : ''
+  if (!text) {
+    return []
+  }
+  const enabled = (Array.isArray(rules) ? rules : []).filter((rule) => rule && rule.enabled !== false).slice(0, MAX_RULES_PER_SEARCH)
+
+  if (enabled.length === 0) {
+    const empty = []
+    empty.warnings = ['没有启用的规则，请先到「规则」页导入并启用一条规则。']
+    empty.failedRules = 0
+    return empty
+  }
+
+  const settled = await Promise.allSettled(
+    enabled.map((rule) => apiClient.getData('/api/search', { q: text, rule })),
+  )
+
+  const merged = []
+  const seen = new Set()
+  const warnings = []
+  let failedRules = 0
+
+  settled.forEach((result, index) => {
+    const rule = enabled[index]
+    if (result.status === 'rejected') {
+      failedRules += 1
+      const reason = result.reason && result.reason.message ? result.reason.message : '未知错误'
+      warnings.push(`规则「${rule.name || '未命名规则'}」解析失败，已跳过：${reason}`)
+      console.warn(`规则「${rule.name}」搜索失败：`, result.reason)
+      return
+    }
+    const items = Array.isArray(result.value) ? result.value : []
+    items.forEach((drama) => {
+      if (!drama || !drama.detailUrl || seen.has(drama.id)) {
+        return
+      }
+      seen.add(drama.id)
+      merged.push(drama)
+    })
+  })
+
+  merged.warnings = warnings
+  merged.failedRules = failedRules
+  rememberDramas(merged, enabled)
+  return merged
+}
+
+/** 获取详情：后端返回 Season[]，这里回填到 Drama 上。 */
+export async function getDetail(drama, rule) {
+  if (!drama || !drama.detailUrl) {
+    throw new Error('这部剧没有详情地址，请检查规则里的搜索链接选择器。')
+  }
+  if (!rule) {
+    throw new Error('没有找到对应的规则，请到「规则」页检查规则是否已启用。')
+  }
+  const seasons = await apiClient.getData('/api/detail', { url: drama.detailUrl, rule })
+  if (!Array.isArray(seasons)) {
+    throw new Error('详情数据格式不正确，请稍后重试。')
+  }
+  return { ...drama, seasons }
+}
+
+/** 解析某一集的播放直链。集里若已带直链则直接用，省掉一次请求。 */
+export async function resolvePlayUrl(episode, rule) {
+  if (!episode) {
+    throw new Error('没有找到这一集，请返回详情页重试。')
+  }
+  if (typeof episode.playUrl === 'string' && episode.playUrl) {
+    return episode.playUrl
+  }
+  if (!episode.detailUrl) {
+    throw new Error('这一集没有播放地址，请检查规则里的分集链接选择器。')
+  }
+  if (!rule) {
+    throw new Error('没有找到对应的规则，请到「规则」页检查规则是否已启用。')
+  }
+  const playUrl = await apiClient.getData('/api/play', { url: episode.detailUrl, rule })
+  if (typeof playUrl !== 'string' || !playUrl) {
+    throw new Error('没有找到可播放的视频地址，请检查规则里的播放选择器。')
+  }
+  return playUrl
+}
+
+/** 保存播放上下文，刷新播放器页面后仍能定位剧 / 规则 / 分集。 */
+export function savePlaybackContext(context) {
+  try {
+    storage.set(CONTEXT_KEY, context || {})
+  } catch (error) {
+    console.warn('播放上下文保存失败：', error)
+  }
+}
+
+/** 读取播放上下文。 */
+export function loadPlaybackContext() {
+  const value = storage.get(CONTEXT_KEY, null)
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+}
+
+const contentService = {
+  search,
+  getDetail,
+  resolvePlayUrl,
+  getCachedDrama,
+  getCachedRule,
+  savePlaybackContext,
+  loadPlaybackContext,
+}
+export default contentService
