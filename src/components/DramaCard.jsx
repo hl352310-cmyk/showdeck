@@ -44,6 +44,9 @@ function DramaCard({ drama, onClick, progress = null }) {
         )}
         {watched ? <span className="drama-card-watched">✓ 已看</span> : null}
         {drama.updateStatus ? <span className="drama-card-badge">{drama.updateStatus}</span> : null}
+        {Array.isArray(drama.sources) && drama.sources.length > 1 ? (
+          <span className="drama-card-sources">{drama.sources.length} 个来源</span>
+        ) : null}
         {showProgressBar ? (
           <div className="drama-card-progress" aria-label={`已观看 ${percent}%`}>
             <span className="drama-card-progress-bar"><i style={{ width: `${percent}%` }} /></span>

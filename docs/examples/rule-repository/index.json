@@ -1,0 +1,59 @@
+{
+  "name": "规则格式占位示例仓库",
+  "version": "1.0.0",
+  "description": "只含 example.com 占位规则，用于演示格式，不含任何真实站点规则。",
+  "author": "示例维护者",
+  "rules": [
+    {
+      "name": "占位规则 A（搜索示例）",
+      "version": "1.0.0",
+      "siteUrl": "https://example.com",
+      "description": "仅演示搜索选择器写法，请勿用于任何真实站点。",
+      "selectors": {
+        "search": {
+          "urlTemplate": "https://example.com/search?q={keyword}",
+          "list": ".item",
+          "title": ".title",
+          "link": "a",
+          "cover": ".cover img",
+          "year": ".year",
+          "region": ".region",
+          "version": ".version"
+        },
+        "detail": {
+          "seasons": ".season",
+          "seasonTitle": ".season-title",
+          "episodes": ".episode",
+          "episodeTitle": ".episode-title",
+          "episodeLink": "a"
+        },
+        "play": {
+          "videoSrc": "video"
+        }
+      }
+    },
+    {
+      "name": "占位规则 B（最简示例）",
+      "version": "1.0.0",
+      "siteUrl": "https://example.com",
+      "description": "只保留必填字段的占位模板，演示缺字段如何自动补空。",
+      "selectors": {
+        "search": {
+          "urlTemplate": "https://example.com/find?word={keyword}",
+          "list": ".result",
+          "title": "h3",
+          "link": "a"
+        },
+        "detail": {
+          "seasons": ".season",
+          "episodes": ".ep",
+          "episodeTitle": ".name",
+          "episodeLink": "a"
+        },
+        "play": {
+          "videoSrc": "source"
+        }
+      }
+    }
+  ]
+}

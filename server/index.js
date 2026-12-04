@@ -1,7 +1,8 @@
 import express from 'express'
 import cors from 'cors'
 import axios from 'axios'
-import fetcher, { FetchError } from './fetcher.js'
+import net from 'node:net'
+import fetcher, { FetchError, isFixtureTarget } from './fetcher.js'
 import parser, { ParserError } from './parser.js'
 import { validateRule } from '../src/models/schemas.js'
 
@@ -304,6 +305,38 @@ app.get('/api/play', async (req, res) => {
     }
     const html = await fetcher.get(safeUrl)
     ok(res, parser.parsePlay(html, rule, safeUrl))
+  } catch (error) {
+    fail(res, error)
+  }
+})
+
+/**
+ * 规则仓库代理：只按用户提供的地址拉取 index.json 并原样返回。
+ * - 复用 fetcher 的 SSRF 防护：仅 http(s)，拒绝本机 / 内网 / 回环 / 元数据地址，重定向逐跳校验；
+ * - 10s 超时、响应体最多 1 MB；不写服务端缓存、不写日志中的仓库内容；
+ * - 应用不内置、不推荐任何仓库，返回内容由前端校验后才允许预览 / 导入。
+ */
+app.post('/api/repo/fetch', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {}
+    const url = readRequired(body.url, '仓库地址')
+    // 仓库地址额外拒绝 IP 字面量（含公网 IP）：只接受域名，避免 DNS 重绑定与绕过域名白名单。
+    let parsedUrl
+    try {
+      parsedUrl = new URL(url)
+    } catch (error) {
+      throw new RouteError('仓库地址格式不正确，请填写完整的 http:// 或 https:// 地址。', 400)
+    }
+    const hostname = parsedUrl.hostname.replace(/^\[|\]$/g, '')
+    // 与抓取层共用同一个 fixture 判定：生产模式下这个例外永远关闭。
+    if (net.isIP(hostname) !== 0 && !isFixtureTarget(url)) {
+      throw new RouteError('为了安全，仓库地址不支持直接使用 IP 地址，请使用域名。', 400)
+    }
+    const manifest = await fetcher.getJson(url, { timeoutMs: 10000, maxBytes: 1024 * 1024 })
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+      throw new RouteError('仓库文件内容必须是一个 JSON 对象，请检查 index.json。', 400)
+    }
+    ok(res, manifest)
   } catch (error) {
     fail(res, error)
   }

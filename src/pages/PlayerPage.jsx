@@ -14,7 +14,7 @@ import subtitleService from '../services/subtitleService.js'
 import danmakuService from '../services/danmakuService.js'
 import { validateMediaUrl } from '../utils/mediaUrl.js'
 import { buildProgressKey } from '../models/schemas.js'
-import { flattenEpisodes } from '../utils/episodes.js'
+import { findEpisode, flattenEpisodes } from '../utils/episodes.js'
 import { formatTime } from '../utils/format.js'
 
 /** 精确指针设备才启用 hover 时间预览；触摸设备不显示。 */
@@ -62,6 +62,10 @@ export default function PlayerPage() {
   }, [passed])
 
   const drama = context && context.drama ? context.drama : contentService.getCachedDrama(dramaId)
+  // 多来源只在搜索合并后出现；单来源时这里永远是空数组，原有播放链路不变
+  const sources = Array.isArray(drama && drama.sources)
+    ? drama.sources
+    : Array.isArray(context && context.drama && context.drama.sources) ? context.drama.sources : []
   const rule = useMemo(() => {
     const wantedId = (context && context.ruleId) || (drama && drama.ruleId) || ''
     const known = ruleService.list()
@@ -94,6 +98,7 @@ export default function PlayerPage() {
   const savedProgressRef = useRef(null)
   const persistRef = useRef(null)
   const idleTimerRef = useRef(null)
+  const sourceTokenRef = useRef(0)
 
   // 每次渲染都保存一份「当前集」快照，切集 / 卸载时绝不会写错进度键。
   const currentRef = useRef({})
@@ -115,6 +120,7 @@ export default function PlayerPage() {
   const [speedIndex, setSpeedIndex] = useState(1)
   const [pipAvailable, setPipAvailable] = useState(false)
   const [controlsHidden, setControlsHidden] = useState(false)
+  const [switchingSource, setSwitchingSource] = useState(false)
 
   // P1 第二批：字幕轨。只保存轨道 URL，不保存任何字幕内容。
   const [manualSubtitleUrls, setManualSubtitleUrls] = useState(() => subtitleService.listManualUrls())
@@ -495,6 +501,96 @@ export default function PlayerPage() {
     })
   }
 
+  /**
+   * 多来源切换：确定用哪条规则解析当前这一集的播放地址。
+   * 已在详情页加载过的来源直接复用分集；没加载过的来源先解析一次详情再切换。
+   * 只在 sources.length > 1 时出现，单来源播放完全沿用原有链路。
+   */
+  function handleSwitchSource(source) {
+    if (!source || source.ruleId === (context && context.ruleId)) {
+      return
+    }
+    const nextRule =
+      ruleService.list().find((item) => item.id === source.ruleId) ||
+      contentService.getCachedRules(dramaId).find((item) => item.id === source.ruleId) ||
+      null
+    if (!nextRule) {
+      const text = '没有找到该来源对应的规则，请到「规则」页检查是否已启用。'
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
+      return
+    }
+
+    const token = ++sourceTokenRef.current
+    setSwitchingSource(true)
+    const applySource = (nextSeasons) => {
+      if (token !== sourceTokenRef.current) {
+        return
+      }
+      const matchedEpisode = findEpisode(nextSeasons, seasonNumber, episodeNumber)
+      if (!matchedEpisode) {
+        setSwitchingSource(false)
+        const text = '该来源没有对应的分集，已带你回详情页重新选择。'
+        setNotice({ text, fromStart: false })
+        announceStatus(text)
+        navigate(`/detail/${encodeURIComponent(dramaId)}`, {
+          state: {
+            // 带上目标来源的详情地址与原因，详情页才能加载正确来源并显示中文提示
+            drama: drama ? {
+              ...drama,
+              ruleId: nextRule.id,
+              detailUrl: source.detailUrl,
+              sourceName: source.ruleName || drama.sourceName,
+            } : drama,
+            ruleId: nextRule.id,
+            from: 'search',
+            notice: text,
+          },
+        })
+        return
+      }
+      const nextEpisode = matchedEpisode
+      const nextContext = {
+        ...(context || {}),
+        dramaId,
+        ruleId: nextRule.id,
+        drama: drama ? { ...drama, ruleId: nextRule.id } : drama,
+        seasons: nextSeasons,
+        episode: nextEpisode,
+      }
+      contentService.savePlaybackContext(nextContext)
+      navigate(`/play/${encodeURIComponent(dramaId)}/${seasonNumber}/${episodeNumber}`, {
+        state: nextContext,
+        replace: true,
+      })
+      setSwitchingSource(false)
+      const text = `已切换到来源「${source.ruleName || '未命名来源'}」，正在解析该来源的播放地址。`
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
+    }
+
+    const cachedDetail = contentService.getCachedSourceDetail(dramaId, nextRule.id)
+    if (cachedDetail) {
+      applySource(cachedDetail.seasons)
+      return
+    }
+    contentService
+      .getDetail({ ...(drama || {}), detailUrl: source.detailUrl, sources }, nextRule)
+      .then((fullDrama) => {
+        contentService.rememberSourceDetail(dramaId, nextRule.id, fullDrama.seasons)
+        applySource(fullDrama.seasons)
+      })
+      .catch((sourceError) => {
+        if (token !== sourceTokenRef.current) {
+          return
+        }
+        setSwitchingSource(false)
+        const text = `切换来源失败：${sourceError.message || '请稍后重试。'}`
+        setNotice({ text, fromStart: false })
+        announceStatus(text)
+      })
+  }
+
   /** 全屏目标是 .player-frame，控件随 frame 一起进入全屏。 */
   const toggleFullscreen = useCallback(() => {
     const frame = frameRef.current
@@ -778,6 +874,28 @@ export default function PlayerPage() {
         <Link className="btn btn-ghost back-home-link" to="/">← 返回首页</Link>
         <h1 className="player-title" title={title}>{title}</h1>
       </div>
+
+      {sources.length > 1 ? (
+        <div className="player-source-switch" role="group" aria-label="切换播放来源">
+          <span className="player-source-label">播放来源</span>
+          {sources.map((source, index) => {
+            const active = source.ruleId === (context && context.ruleId)
+            return (
+              <button
+                type="button"
+                key={`${source.ruleId || 'rule'}-${source.detailUrl || index}`}
+                className={`btn btn-small${active ? ' btn-primary' : ' btn-secondary'}`}
+                onClick={() => handleSwitchSource(source)}
+                disabled={switchingSource}
+                aria-pressed={active}
+              >
+                {source.ruleName || '未命名来源'}
+              </button>
+            )
+          })}
+          <span className="player-source-hint">由你启用的规则提供，切换后重新解析播放地址</span>
+        </div>
+      ) : null}
 
       <div
         className={`player-frame${controlsHidden ? ' controls-hidden' : ''}`}

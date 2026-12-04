@@ -24,11 +24,27 @@ function rememberDramas(items, rules) {
     const ruleMap = new Map(rules.map((rule) => [rule.id, rule]))
     items.forEach((drama) => {
       const rule = ruleMap.get(drama.ruleId)
+      const previous = cache[drama.id]
+      const sources = Array.isArray(drama.sources) ? drama.sources : []
+      const sourceRules = (sources.length > 0 ? sources.map((source) => ruleMap.get(source.ruleId)) : [rule])
+        .filter(Boolean)
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          siteUrl: item.siteUrl,
+          enabled: item.enabled,
+          selectors: item.selectors,
+        }))
       cache[drama.id] = {
         id: drama.id,
         drama,
         ruleId: drama.ruleId,
+        // rule 保留单来源时代的字段，sourceRules 供多来源详情页 / 播放页切换使用
         rule: rule ? { id: rule.id, name: rule.name, siteUrl: rule.siteUrl, enabled: rule.enabled, selectors: rule.selectors } : null,
+        rules: sourceRules,
+        sourceDetails: previous && previous.sourceDetails && typeof previous.sourceDetails === 'object'
+          ? previous.sourceDetails
+          : {},
         cachedAt: new Date().toISOString(),
       }
     })
@@ -61,8 +77,36 @@ export function getCachedRule(id) {
   return entry && entry.rule ? entry.rule : null
 }
 
+/** 按 id 读取这部剧的全部来源规则；老缓存没有 rules 字段时退回单条 rule。 */
+export function getCachedRules(id) {
+  if (typeof id !== 'string' || id === '') {
+    return []
+  }
+  const entry = readCache()[id]
+  if (!entry) {
+    return []
+  }
+  if (Array.isArray(entry.rules) && entry.rules.length > 0) {
+    return entry.rules
+  }
+  return entry.rule ? [entry.rule] : []
+}
+
+/** 读取某个来源已经解析过的季 / 集，用于播放页切换来源。 */
+export function getCachedSourceDetail(id, ruleId) {
+  if (typeof id !== 'string' || id === '' || typeof ruleId !== 'string' || ruleId === '') {
+    return null
+  }
+  const entry = readCache()[id]
+  const details = entry && entry.sourceDetails && typeof entry.sourceDetails === 'object'
+    ? entry.sourceDetails
+    : {}
+  const detail = details[ruleId]
+  return detail && Array.isArray(detail.seasons) ? detail : null
+}
+
 /**
- * 把详情页解析出的季 / 集回填到搜索缓存，供首页「继续观看」直接跳到播放器。
+ * 把详情页解析出的季 / 集按来源回填到搜索缓存。
  * 只更新已有剧目，不改变缓存顺序；没有对应缓存时安安静静跳过。
  */
 export function rememberDetail(drama) {
@@ -79,8 +123,40 @@ export function rememberDetail(drama) {
   return storage.set(CACHE_KEY, cache)
 }
 
+/** 记录某个来源的季 / 集结构，供播放页在来源之间切换后仍能定位同一集。 */
+export function rememberSourceDetail(id, ruleId, seasons) {
+  if (typeof id !== 'string' || id === '' || typeof ruleId !== 'string' || ruleId === '' || !Array.isArray(seasons)) {
+    return false
+  }
+  const cache = readCache()
+  const entry = cache[id]
+  if (!entry || !entry.drama) {
+    return false
+  }
+  const details = entry.sourceDetails && typeof entry.sourceDetails === 'object' ? entry.sourceDetails : {}
+  details[ruleId] = { seasons, cachedAt: new Date().toISOString() }
+  entry.sourceDetails = details
+  cache[id] = entry
+  return storage.set(CACHE_KEY, cache)
+}
+
+/** 判断一个字段是否有可用于合并的值。 */
+function hasValue(value) {
+  if (Array.isArray(value)) return value.length > 0
+  if (typeof value === 'string') return value.trim() !== ''
+  return Boolean(value)
+}
+
+/** 多来源合并键：剧名 + 年份；剧名缺失时退回 id，避免把不同剧错误合并。 */
+function dramaGroupKey(drama) {
+  const title = (typeof drama.title === 'string' ? drama.title.trim() : '') || String(drama.id || '')
+  const year = Number(drama.year) > 0 ? Number(drama.year) : 0
+  return `${title.toLocaleLowerCase('zh-CN')}|${year}`
+}
+
 /**
  * 搜索：并发请求最多 5 条启用规则，跳过失败规则。
+ * 同一部剧（剧名 + 年份相同）来自不同规则时合并为一张卡片，只在多来源时附 sources。
  * 返回 Drama[]；数组上附带 warnings（中文降级提示）和 failedRules 两个辅助字段。
  */
 export async function search(keyword, rules = []) {
@@ -101,8 +177,7 @@ export async function search(keyword, rules = []) {
     enabled.map((rule) => apiClient.getData('/api/search', { q: text, rule })),
   )
 
-  const merged = []
-  const seen = new Set()
+  const groups = new Map()
   const warnings = []
   let failedRules = 0
 
@@ -117,12 +192,45 @@ export async function search(keyword, rules = []) {
     }
     const items = Array.isArray(result.value) ? result.value : []
     items.forEach((drama) => {
-      if (!drama || !drama.detailUrl || seen.has(drama.id)) {
+      if (!drama || !drama.detailUrl) {
         return
       }
-      seen.add(drama.id)
-      merged.push(drama)
+      const source = {
+        ruleId: rule.id || '',
+        ruleName: rule.name || '未命名规则',
+        siteUrl: rule.siteUrl || '',
+        detailUrl: drama.detailUrl,
+        sourceName: typeof drama.sourceName === 'string' ? drama.sourceName : '',
+      }
+      const key = dramaGroupKey(drama)
+      const existing = groups.get(key)
+      if (!existing) {
+        groups.set(key, { drama: { ...drama }, sources: [source] })
+        return
+      }
+      // 「不同来源」指不同规则；同一规则返回的多条同名同年份结果只保留第一条
+      if (existing.sources.some((item) => item.ruleId === source.ruleId)) {
+        return
+      }
+      existing.sources.push(source)
+      // 不同来源的补充信息取第一个非空值；不覆盖用户从首选来源看到的标题与链接
+      for (const field of ['coverUrl', 'year', 'region', 'version', 'updateStatus', 'seasons']) {
+        if (!hasValue(existing.drama[field]) && hasValue(drama[field])) {
+          existing.drama[field] = drama[field]
+        }
+      }
     })
+  })
+
+  const merged = []
+  groups.forEach((group) => {
+    const drama = group.drama
+    // 只有一条来源时保持与旧版完全一致的对象结构，避免影响 T2/T3 既有行为
+    if (group.sources.length > 1) {
+      drama.sources = group.sources
+      drama.sourceCount = group.sources.length
+    }
+    merged.push(drama)
   })
 
   merged.warnings = warnings
@@ -191,7 +299,10 @@ const contentService = {
   resolvePlayUrl,
   getCachedDrama,
   getCachedRule,
+  getCachedRules,
+  getCachedSourceDetail,
   rememberDetail,
+  rememberSourceDetail,
   savePlaybackContext,
   loadPlaybackContext,
 }

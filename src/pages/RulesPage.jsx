@@ -10,9 +10,11 @@ import {
   BUILTIN_RULES_DISCLAIMER_TEXT,
   DISCLAIMER_TEXT,
   MAX_RULES,
+  RULE_REPOSITORY_DISCLAIMER_TEXT,
   RULE_SHARE_DISCLAIMER_TEXT,
 } from '../models/schemas.js'
 import { enableTemplate, isBuiltinRule, listTemplates } from '../services/builtinTemplateService.js'
+import repoService from '../services/repoService.js'
 import ruleService from '../services/ruleService.js'
 import ruleShareService from '../services/ruleShareService.js'
 
@@ -34,6 +36,14 @@ export default function RulesPage() {
   const [editError, setEditError] = useState('')
   const [manualCopyText, setManualCopyText] = useState('')
   const [fileBusy, setFileBusy] = useState(false)
+  // 规则仓库：订阅只存地址，预览与勾选状态只在本地维护，默认没有任何勾选
+  const [repos, setRepos] = useState([])
+  const [repoUrl, setRepoUrl] = useState('')
+  const [repoBusyUrl, setRepoBusyUrl] = useState('')
+  const [repoMessage, setRepoMessage] = useState({ type: 'info', text: '' })
+  const [repoPreviews, setRepoPreviews] = useState({})
+  const [repoSelected, setRepoSelected] = useState({})
+  const [pendingUpdates, setPendingUpdates] = useState({})
   const fileInputRef = useRef(null)
   const manualCopyRef = useRef(null)
   const editTextRef = useRef(null)
@@ -61,10 +71,60 @@ export default function RulesPage() {
     }
   }
 
-  // 页面一打开就加载已有规则与内置模板
+  /** 从本地重新读取仓库订阅列表；损坏数据由服务层跳过，不报错白屏。 */
+  function refreshRepos() {
+    try {
+      setRepos(repoService.listRepos())
+    } catch (error) {
+      setRepoMessage({ type: 'error', text: `读取仓库订阅失败：${error.message || '请刷新页面重试。'}` })
+    }
+  }
+
+  /** 统一设置仓库区提示并播报，成功与错误都有中文反馈。 */
+  function setRepoNotice(type, text) {
+    setRepoMessage({ type, text })
+    if (text) {
+      announceStatus(text)
+    }
+  }
+
+  /** 把服务层解析结果转换成预览状态；已导入标记由本地规则实时计算。 */
+  function buildRepoPreview(parsed) {
+    const source = parsed && typeof parsed === 'object' ? parsed : {}
+    return {
+      rules: repoService.listPreviewRules(source.url || ''),
+      skipped: Array.isArray(source.skipped) ? source.skipped : [],
+      warnings: Array.isArray(source.warnings) ? source.warnings : [],
+      version: source.version || '未标注',
+      fetchedAt: source.fetchedAt || '',
+    }
+  }
+
+  /** 已导入规则按来源分类显示：内置 / 仓库 / 自定义。 */
+  function ruleSourceInfo(rule) {
+    if (isBuiltinRule(rule)) {
+      return { label: '内置', className: 'is-builtin' }
+    }
+    if (typeof rule.source === 'string' && rule.source.startsWith('repo:')) {
+      return { label: '仓库', className: 'is-repo' }
+    }
+    return { label: '自定义', className: 'is-custom' }
+  }
+
+  /** ISO 时间转本地可读格式；坏数据不抛错。 */
+  function formatRepoTime(iso) {
+    const date = new Date(iso)
+    if (Number.isNaN(date.getTime())) {
+      return '时间未知'
+    }
+    return date.toLocaleString('zh-CN', { hour12: false })
+  }
+
+  // 页面一打开就加载已有规则、内置模板与用户自己的仓库订阅
   useEffect(() => {
     refreshRules()
     refreshTemplates()
+    refreshRepos()
   }, [])
 
   /** 进入编辑态后把焦点放进文本框，键盘用户可以立即修改。 */
@@ -195,6 +255,175 @@ export default function RulesPage() {
     }
   }
 
+  /** 添加仓库：先拉取解析，成功后才写入订阅；规则默认全部不勾选。 */
+  async function handleAddRepo(event) {
+    event.preventDefault()
+    const url = repoUrl.trim()
+    if (!url) {
+      setRepoNotice('error', '请先填写仓库 index.json 的地址。')
+      return
+    }
+    setRepoBusyUrl(url)
+    setRepoNotice('info', '')
+    try {
+      const parsed = await repoService.fetchManifest(url)
+      const repo = repoService.subscribe(parsed)
+      refreshRepos()
+      setRepoUrl('')
+      setRepoPreviews((previous) => ({ ...previous, [repo.url]: buildRepoPreview(parsed) }))
+      setRepoSelected((previous) => ({ ...previous, [repo.url]: [] }))
+      const skipped = parsed.skipped.length > 0 ? `，已跳过 ${parsed.skipped.length} 条不合规规则` : ''
+      setRepoNotice(
+        'success',
+        `已订阅仓库「${repo.name}」，可用规则 ${parsed.rules.length} 条${skipped}。默认未勾选任何规则，请逐条确认后再导入。`,
+      )
+    } catch (error) {
+      setRepoNotice('error', error.message || '添加仓库失败，请检查地址后重试。')
+    } finally {
+      setRepoBusyUrl('')
+    }
+  }
+
+  /** 预览本地缓存中的仓库规则；没有缓存时才重新拉取。 */
+  async function handlePreviewRepo(repo) {
+    setRepoNotice('info', '')
+    const cached = repoService.getCached(repo.url)
+    if (cached) {
+      setRepoPreviews((previous) => ({ ...previous, [repo.url]: buildRepoPreview(cached) }))
+      setRepoSelected((previous) => ({ ...previous, [repo.url]: [] }))
+      return
+    }
+    setRepoBusyUrl(repo.url)
+    try {
+      const parsed = await repoService.fetchManifest(repo.url)
+      const result = repoService.checkUpdate(parsed)
+      if (result.changed) {
+        setPendingUpdates((previous) => ({ ...previous, [repo.url]: { parsed, reasons: result.reasons } }))
+        setRepoNotice('warning', `发现仓库更新：${result.reasons.join('；')}。请确认后再更新本地预览。`)
+        return
+      }
+      // 内容与订阅记录一致，只是本地预览缓存丢了：静默恢复缓存不改变订阅版本
+      repoService.saveFetched(parsed)
+      setRepoPreviews((previous) => ({ ...previous, [repo.url]: buildRepoPreview(parsed) }))
+      setRepoSelected((previous) => ({ ...previous, [repo.url]: [] }))
+      setRepoNotice('success', `已重新读取仓库「${repo.name}」的内容。`)
+    } catch (error) {
+      setRepoNotice('error', error.message || '预览失败，请稍后重试。')
+    } finally {
+      setRepoBusyUrl('')
+    }
+  }
+
+  /** 刷新仓库：发现变化只记录待确认内容，绝不自动覆盖本地缓存。 */
+  async function handleRefreshRepo(repo) {
+    setRepoBusyUrl(repo.url)
+    setRepoNotice('info', '')
+    try {
+      const parsed = await repoService.fetchManifest(repo.url)
+      const result = repoService.checkUpdate(parsed)
+      if (result.changed) {
+        setPendingUpdates((previous) => ({ ...previous, [repo.url]: { parsed, reasons: result.reasons } }))
+        setRepoNotice('warning', `发现仓库更新：${result.reasons.join('；')}。请确认后再更新本地预览。`)
+        return
+      }
+      setRepoNotice('success', `仓库「${repo.name}」已是最新版本，无需更新。`)
+    } catch (error) {
+      setRepoNotice('error', error.message || '刷新失败，请稍后重试。')
+    } finally {
+      setRepoBusyUrl('')
+    }
+  }
+
+  /** 用户确认更新后才写回本地预览；已导入的本地规则不受影响。 */
+  function handleConfirmRepoUpdate(repo) {
+    const pending = pendingUpdates[repo.url]
+    const parsed = pending && pending.parsed
+    if (!parsed) {
+      return
+    }
+    try {
+      repoService.saveFetched(parsed)
+      setPendingUpdates((previous) => {
+        const next = { ...previous }
+        delete next[repo.url]
+        return next
+      })
+      setRepoPreviews((previous) => ({ ...previous, [repo.url]: buildRepoPreview(parsed) }))
+      setRepoSelected((previous) => ({ ...previous, [repo.url]: [] }))
+      refreshRepos()
+      setRepoNotice('success', `已更新仓库「${repo.name}」到版本 ${parsed.version}，请重新勾选要导入的规则。`)
+    } catch (error) {
+      setRepoNotice('error', error.message || '更新失败，请重试。')
+    }
+  }
+
+  /** 取消更新：丢弃待确认内容，本地订阅与缓存保持原样。 */
+  function handleCancelRepoUpdate(repo) {
+    setPendingUpdates((previous) => {
+      const next = { ...previous }
+      delete next[repo.url]
+      return next
+    })
+    setRepoNotice('info', '已取消本次仓库更新，原有内容保持不变。')
+  }
+
+  /** 删除订阅与本地缓存，不影响已经导入到本地的规则。 */
+  function handleRemoveRepo(repo) {
+    try {
+      repoService.removeRepo(repo.url)
+      setRepoPreviews((previous) => {
+        const next = { ...previous }
+        delete next[repo.url]
+        return next
+      })
+      setRepoSelected((previous) => {
+        const next = { ...previous }
+        delete next[repo.url]
+        return next
+      })
+      setPendingUpdates((previous) => {
+        const next = { ...previous }
+        delete next[repo.url]
+        return next
+      })
+      refreshRepos()
+      const text = `已取消订阅仓库「${repo.name}」，已导入的规则不受影响。`
+      setRepoNotice('success', text)
+    } catch (error) {
+      setRepoNotice('error', error.message || '删除失败，请重试。')
+    }
+  }
+
+  /** 勾选/取消一条仓库规则；已导入的规则不允许重复勾选。 */
+  function handleToggleRepoRule(url, id) {
+    setRepoSelected((previous) => {
+      const current = Array.isArray(previous[url]) ? previous[url] : []
+      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+      return { ...previous, [url]: next }
+    })
+  }
+
+  /** 只导入用户勾选项；走 ruleService 的统一校验与 5 条上限。 */
+  function handleImportRepoRules(repo) {
+    const preview = repoPreviews[repo.url]
+    const selectedIds = Array.isArray(repoSelected[repo.url]) ? repoSelected[repo.url] : []
+    if (!preview || selectedIds.length === 0) {
+      setRepoNotice('warning', '请先勾选至少一条规则，再点击导入。')
+      return
+    }
+    const selected = preview.rules.filter((rule) => selectedIds.includes(rule.id))
+    try {
+      const result = repoService.importRules(repo.url, selected)
+      refreshRules()
+      setRepoPreviews((previous) => ({ ...previous, [repo.url]: buildRepoPreview(repoService.getCached(repo.url)) }))
+      setRepoSelected((previous) => ({ ...previous, [repo.url]: [] }))
+      const skipped = result.skipped.length > 0 ? `，跳过 ${result.skipped.length} 条` : ''
+      setRepoNotice('success', `已从仓库导入 ${result.imported.length} 条规则${skipped}。规则默认停用，请确认站点与选择器后再启用。`)
+    } catch (error) {
+      setRepoNotice('error', error.message || '导入失败，请检查规则内容。')
+    }
+  }
+
   function handleToggle(id) {
     try {
       const rule = ruleService.toggle(id)
@@ -275,8 +504,9 @@ export default function RulesPage() {
     }
   }
 
-  // 启用内置模板与自定义规则共用 5 条上限；满额时提前禁用，避免无效点击
+  // 启用内置模板、粘贴导入与仓库导入共用 5 条上限；满额时提前禁用，避免无效点击
   const rulesFull = rules.length >= MAX_RULES
+  const selectionLimit = Math.max(0, MAX_RULES - rules.length)
 
   const templateStagger = useStaggerReady(templates.length)
   const ruleStagger = useStaggerReady(rules.length)
@@ -284,7 +514,8 @@ export default function RulesPage() {
   // 同屏只展示一条阻断错误，由全局唯一 assertive live region 播报。
   const blockingError =
     templateError || (message.type === 'error' ? message.text : '') ||
-    (shareMessage.type === 'error' ? shareMessage.text : '')
+    (shareMessage.type === 'error' ? shareMessage.text : '') ||
+    (repoMessage.type === 'error' ? repoMessage.text : '')
 
   return (
     <div className="page rules-page">
@@ -356,6 +587,175 @@ export default function RulesPage() {
           提示：模板不含真实站点，启用后请在下方列表填入你有权限访问的站点地址。
           启用后计入规则上限（当前 {rules.length}/{MAX_RULES}）；满额时请先删除不需要的规则。
         </p>
+      </section>
+
+      <section className="panel repo-panel" aria-labelledby="repo-panel-title">
+        <div className="home-section-header">
+          <h2 id="repo-panel-title">规则仓库</h2>
+          <span className="section-hint">由你自行订阅 · 默认不启用任何规则</span>
+        </div>
+
+        <div className="disclaimer-banner repo-notice" role="note">
+          {RULE_REPOSITORY_DISCLAIMER_TEXT}
+        </div>
+
+        <form className="repo-add-form" onSubmit={handleAddRepo}>
+          <label className="field-label" htmlFor="repo-url">
+            仓库地址（index.json 的公开 http(s) 地址）
+          </label>
+          <div className="repo-add-row">
+            <input
+              id="repo-url"
+              className="repo-url-input"
+              type="url"
+              value={repoUrl}
+              onChange={(event) => setRepoUrl(event.target.value)}
+              placeholder="https://example.com/my-rules/index.json"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <button type="submit" className="btn btn-primary" disabled={Boolean(repoBusyUrl)}>
+              {repoBusyUrl ? '正在拉取…' : '添加并预览'}
+            </button>
+          </div>
+          <p className="import-hint">
+            支持 GitHub Raw、Gist 或你自己的静态托管；只读取你提供的文件，应用不内置、不推荐任何仓库。
+            格式见 docs/rule-repository-spec.md。
+          </p>
+        </form>
+
+        {repoMessage.text && repoMessage.type !== 'error' ? (
+          <StatusMessage
+            variant={repoMessage.type}
+            description={repoMessage.text}
+            autoDismiss={repoMessage.type === 'success'}
+          />
+        ) : null}
+
+        {repos.length === 0 ? (
+          <StatusMessage
+            variant="empty"
+            compact
+            title="还没有订阅仓库"
+            description="你可以按格式规范自己维护一个 index.json，再把地址填到上方；也可以继续使用下方的粘贴导入。"
+          />
+        ) : (
+          <ul className="repo-list">
+            {repos.map((repo) => {
+              const preview = repoPreviews[repo.url]
+              const selectedIds = Array.isArray(repoSelected[repo.url]) ? repoSelected[repo.url] : []
+              const pending = pendingUpdates[repo.url]
+              const busy = repoBusyUrl === repo.url
+              return (
+                <li className="repo-item" key={repo.url}>
+                  <div className="repo-item-head">
+                    <div className="repo-item-text">
+                      <strong>{repo.name}</strong>
+                      <span className="repo-item-meta">
+                        版本 {repo.version} · {repo.ruleCount} 条规则 · 上次更新 {formatRepoTime(repo.fetchedAt)}
+                      </span>
+                      {repo.description ? <span className="repo-item-desc">{repo.description}</span> : null}
+                    </div>
+                    <span className="repo-source-badge" title={repo.url}>{repo.source}</span>
+                  </div>
+
+                  <div className="button-row repo-actions">
+                    <button type="button" className="btn btn-small" onClick={() => handlePreviewRepo(repo)} disabled={busy}>
+                      预览规则
+                    </button>
+                    <button type="button" className="btn btn-small" onClick={() => handleRefreshRepo(repo)} disabled={busy}>
+                      {busy ? '拉取中…' : '刷新'}
+                    </button>
+                    <ConfirmButton
+                      message={`确认取消订阅仓库「${repo.name}」？已导入的规则不会被删除。`}
+                      ariaLabel={`取消订阅仓库「${repo.name}」`}
+                      onConfirm={() => handleRemoveRepo(repo)}
+                    />
+                  </div>
+
+                  {pending ? (
+                    <div className="repo-update" role="status">
+                      <p>发现仓库更新：{pending.reasons.join('；')}。确认后只更新本地预览，不会覆盖已导入的规则。</p>
+                      <div className="button-row">
+                        <button type="button" className="btn btn-small btn-primary" onClick={() => handleConfirmRepoUpdate(repo)}>
+                          确认更新
+                        </button>
+                        <button type="button" className="btn btn-small" onClick={() => handleCancelRepoUpdate(repo)}>
+                          暂不更新
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {preview ? (
+                    <div className="repo-preview">
+                      <div className="repo-preview-head">
+                        <strong>预览：{preview.version}</strong>
+                        <span>{preview.rules.length} 条可用规则 · 默认全部未勾选</span>
+                      </div>
+                      {preview.warnings.length > 0 ? (
+                        <ul className="repo-skipped">
+                          {preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                        </ul>
+                      ) : null}
+                      {preview.skipped.length > 0 ? (
+                        <ul className="repo-skipped">
+                          {preview.skipped.map((messageText) => <li key={messageText}>{messageText}</li>)}
+                        </ul>
+                      ) : null}
+                      {preview.rules.length === 0 ? (
+                        <p className="repo-hint">这个仓库没有通过校验的规则，请检查仓库文件或换一个地址。</p>
+                      ) : (
+                        <>
+                          <ul className="repo-rule-list">
+                            {preview.rules.map((rule) => (
+                              <li className={`repo-rule-option${rule.alreadyImported ? ' is-imported' : ''}`} key={rule.id}>
+                                <label className="repo-rule-label">
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedIds.includes(rule.id)}
+                                    disabled={
+                                      rule.alreadyImported ||
+                                      rulesFull ||
+                                      (!selectedIds.includes(rule.id) && selectedIds.length >= selectionLimit)
+                                    }
+                                    onChange={() => handleToggleRepoRule(repo.url, rule.id)}
+                                  />
+                                  <span className="repo-rule-info">
+                                    <strong>{rule.name}</strong>
+                                    <span className="repo-rule-meta">版本 {rule.version} · {rule.siteUrl}</span>
+                                    {rule.description ? <span className="repo-rule-desc">{rule.description}</span> : null}
+                                  </span>
+                                </label>
+                                <span className={`repo-rule-status${rule.alreadyImported ? ' is-imported' : ''}`}>
+                                  {rule.alreadyImported ? '已导入' : '未导入'}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="button-row">
+                            <button
+                              type="button"
+                              className="btn btn-small btn-primary"
+                              onClick={() => handleImportRepoRules(repo)}
+                              disabled={selectedIds.length === 0 || rulesFull}
+                              title={rulesFull ? `规则已满（${rules.length}/${MAX_RULES}），请先删除不需要的规则` : undefined}
+                            >
+                              导入选中规则{selectedIds.length > 0 ? `（${selectedIds.length}）` : ''}
+                            </button>
+                            <span className="repo-hint">
+                              勾选后才会写入本地规则列表；当前还可选 {selectionLimit} 条（最多 {MAX_RULES} 条）。
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </section>
 
       <section className="panel">
@@ -457,8 +857,8 @@ export default function RulesPage() {
                 {/* 规则名 / 站点 / 状态留在原位，编辑态只在下方展开文本框 */}
                 <div className="rule-main">
                   <strong className="rule-name">{rule.name}</strong>
-                  <span className={`rule-source ${isBuiltinRule(rule) ? 'is-builtin' : 'is-custom'}`}>
-                    {isBuiltinRule(rule) ? '内置' : '自定义'}
+                  <span className={`rule-source ${ruleSourceInfo(rule).className}`}>
+                    {ruleSourceInfo(rule).label}
                   </span>
                   <span className="rule-site">{rule.siteUrl}</span>
                   <span className={`rule-status ${rule.enabled ? 'is-on' : 'is-off'}`}>

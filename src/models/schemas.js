@@ -14,6 +14,9 @@ export const STORAGE_KEYS = {
   SETTINGS: `${STORAGE_PREFIX}settings`,
   CALENDAR: `${STORAGE_PREFIX}calendar`,
   NOTIFICATION: `${STORAGE_PREFIX}notification`,
+  // 用户自行订阅的规则仓库：只保存地址与本地拉取的解析结果，应用不内置任何仓库内容
+  REPOS: `${STORAGE_PREFIX}repos`,
+  REPO_CACHE: `${STORAGE_PREFIX}repo-cache`,
 }
 
 // 最多 5 条规则，搜索并发上限也是 5（系统设计第 8 节第 10 条）
@@ -34,6 +37,10 @@ export const BUILTIN_RULE_NAME_SUFFIX = '（内置）'
 // 规则导出 / 分享处的统一合规提示，与免责声明口径保持一致
 export const RULE_SHARE_DISCLAIMER_TEXT =
   '规则仅含解析配置，不含内容；请仅分享你有权使用的规则，遵守目标站点条款。'
+
+// 规则仓库专用说明：与四处既有免责声明口径一致，强调「机制由应用提供、内容由用户自带」
+export const RULE_REPOSITORY_DISCLAIMER_TEXT =
+  '仓库由你自行订阅，应用不内置、不推荐任何站点；规则只含解析配置，请仅使用你有权限访问的站点并遵守其条款。'
 
 // 元数据（可选联网）：TMDB 官方要求的署名原文，逐字保留英文，不放进日志。
 export const TMDB_ATTRIBUTION_TEXT =

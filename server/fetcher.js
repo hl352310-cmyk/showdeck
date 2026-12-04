@@ -1,5 +1,7 @@
 import axios from 'axios'
 import net from 'node:net'
+import http from 'node:http'
+import https from 'node:https'
 import dns from 'node:dns/promises'
 
 /**
@@ -11,6 +13,17 @@ const DEFAULT_TIMEOUT_MS = 10000
 const MAX_REDIRECTS = 3
 const MAX_BYTES = 5 * 1024 * 1024
 const SAFE_PROTOCOLS = new Set(['http:', 'https:'])
+
+/** 云厂商元数据服务的固定主机名；规则仓库代理也必须拒绝这些地址。 */
+const METADATA_HOSTNAMES = new Set([
+  'metadata',
+  'metadata.google.internal',
+  'metadata.goog',
+  'instance-data',
+  'instance-data.ec2.internal',
+  'kubernetes.default',
+  'kubernetes.default.svc',
+])
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
   'Chrome/122.0 Safari/537.36 DramaHubLocal/0.1'
@@ -27,11 +40,54 @@ export class FetchError extends Error {
 
 /**
  * 仅供本地验证使用的临时放行端口。未设置时完全不信任内网地址。
- * 正常用户运行时该值为 0，所有私网 / 回环地址都会被拒绝。
+ * 生产模式（NODE_ENV=production）下无论环境变量如何设置都返回 0，
+ * 确保测试 fixture 永远不会在真实运行环境留下 SSRF 缺口。
  */
 function fixturePort() {
+  if (process.env.NODE_ENV === 'production') {
+    return 0
+  }
   const port = Number(process.env.DRAMA_HUB_FIXTURE_PORT)
-  return Number.isInteger(port) && port > 0 ? port : 0
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 0
+}
+
+/** 判断一个地址是否恰好是本地验证用的回环端口；路由层与抓取层共用同一口径。 */
+export function isFixtureTarget(rawUrl) {
+  try {
+    const url = new URL(rawUrl)
+    const port = fixturePort()
+    return port > 0 && url.hostname === '127.0.0.1' && Number(url.port) === port
+  } catch (error) {
+    return false
+  }
+}
+
+/**
+ * 把已经通过安全校验的解析结果固定到本次连接上，防止 DNS 重绑定：
+ * 校验时解析出公网 IP，真正连接时若域名被改成内网 IP，仍只连之前校验过的地址。
+ */
+function createPinnedAgents(addresses) {
+  const candidates = Array.isArray(addresses) ? addresses.filter((item) => net.isIP(item) !== 0) : []
+  if (candidates.length === 0) {
+    return {}
+  }
+  const lookup = (hostname, options, callback) => {
+    const wantedFamily = options && options.family
+    const available = wantedFamily
+      ? candidates.filter((item) => net.isIP(item) === wantedFamily)
+      : candidates
+    const list = available.length > 0 ? available : candidates
+    if (options && options.all === true) {
+      callback(null, list.map((address) => ({ address, family: net.isIP(address) })))
+      return
+    }
+    const address = list[0]
+    callback(null, address, net.isIP(address))
+  }
+  return {
+    httpAgent: new http.Agent({ lookup, keepAlive: false }),
+    httpsAgent: new https.Agent({ lookup, keepAlive: false }),
+  }
 }
 
 /** 把可能带括号的 IPv6 主机名转成裸地址。 */
@@ -79,10 +135,10 @@ function isPrivateAddress(address) {
   return true
 }
 
-/** 检查域名解析结果，防止域名指向内网（DNS rebinding 的基础防护）。 */
+/** 检查域名解析结果，防止域名指向内网；返回校验通过的公网 IP 列表供连接时固定。 */
 async function assertPublicHostname(hostname) {
   if (net.isIP(hostname) !== 0) {
-    return
+    return [hostname]
   }
   let addresses = []
   try {
@@ -93,13 +149,14 @@ async function assertPublicHostname(hostname) {
   if (addresses.length === 0 || addresses.some((entry) => isPrivateAddress(entry.address))) {
     throw new FetchError('为了安全，不访问内网或本机地址，请更换规则中的站点地址。', 'unsafe-target')
   }
+  return addresses.map((entry) => entry.address).filter((address) => net.isIP(address) !== 0)
 }
 
 /**
- * 校验目标 URL：只允许 http(s)，禁止账号密码、内网 IP、回环地址。
- * 返回 URL 对象，供重定向和搜索地址模板复用。
+ * 校验目标 URL 并返回 { url, addresses }。
+ * 只允许 http(s)，禁止账号密码、内网 IP、回环地址；规则仓库额外拒绝所有 IP 字面量。
  */
-export async function validatePublicHttpUrl(rawUrl) {
+async function resolvePublicTarget(rawUrl, options = {}) {
   if (typeof rawUrl !== 'string' || rawUrl.trim() === '') {
     throw new FetchError('目标地址为空，请检查规则里的站点地址。', 'invalid-url')
   }
@@ -117,18 +174,33 @@ export async function validatePublicHttpUrl(rawUrl) {
   }
 
   const hostname = stripBrackets(url.hostname.toLowerCase())
-  const allowedFixture = hostname === '127.0.0.1' && Number(url.port) === fixturePort() && fixturePort() > 0
-  if (allowedFixture) {
-    return url
+  if (isFixtureTarget(url.toString())) {
+    return { url, addresses: [hostname] }
+  }
+  if (METADATA_HOSTNAMES.has(hostname)) {
+    throw new FetchError('为了安全，不访问云元数据地址，请更换规则中的站点地址。', 'unsafe-target')
   }
   if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local')) {
     throw new FetchError('为了安全，不访问本机或局域网地址，请更换规则中的站点地址。', 'unsafe-target')
   }
-  if (net.isIP(hostname) !== 0 && isPrivateAddress(hostname)) {
-    throw new FetchError('为了安全，不访问内网地址，请更换规则中的站点地址。', 'unsafe-target')
+  if (net.isIP(hostname) !== 0) {
+    if (isPrivateAddress(hostname)) {
+      throw new FetchError('为了安全，不访问内网地址，请更换规则中的站点地址。', 'unsafe-target')
+    }
+    if (options.rejectIpLiteral) {
+      throw new FetchError('为了安全，仓库地址不支持直接使用 IP 地址，请使用域名。', 'unsafe-target')
+    }
   }
-  await assertPublicHostname(hostname)
-  return url
+  const addresses = await assertPublicHostname(hostname)
+  return { url, addresses }
+}
+
+/**
+ * 校验目标 URL：只允许 http(s)，禁止账号密码、内网 IP、回环地址。
+ * 返回 URL 对象，供重定向和搜索地址模板复用。
+ */
+export async function validatePublicHttpUrl(rawUrl, options = {}) {
+  return (await resolvePublicTarget(rawUrl, options)).url
 }
 
 /** 把 HTTP 状态码转成中文提示。 */
@@ -173,18 +245,24 @@ export function decodeHtml(buffer, contentType = '') {
 }
 
 /** 发一次请求；3xx 返回跳转地址，由 get() 重新做安全校验后再跟随。 */
-async function requestOnce(targetUrl, timeoutMs = DEFAULT_TIMEOUT_MS) {
+async function requestOnce(targetUrl, timeoutMs = DEFAULT_TIMEOUT_MS, options = {}) {
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : MAX_BYTES
+  const sizeLabel = typeof options.sizeLabel === 'string' ? options.sizeLabel : '页面内容'
+  const accept = typeof options.accept === 'string' ? options.accept
+    : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+  const agents = createPinnedAgents(options.addresses)
   try {
     const response = await axios.get(targetUrl, {
       timeout: timeoutMs,
       maxRedirects: 0,
       validateStatus: () => true,
       responseType: 'arraybuffer',
-      maxContentLength: MAX_BYTES,
-      maxBodyLength: MAX_BYTES,
+      maxContentLength: maxBytes,
+      maxBodyLength: maxBytes,
+      ...agents,
       headers: {
         'User-Agent': USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        Accept: accept,
         'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
       },
     })
@@ -199,10 +277,14 @@ async function requestOnce(targetUrl, timeoutMs = DEFAULT_TIMEOUT_MS) {
     }
 
     const bytes = Buffer.from(response.data || [])
-    if (bytes.length > MAX_BYTES) {
-      throw new FetchError('页面内容过大，已停止读取以保护本地资源。', 'http-status', false)
+    if (bytes.length > maxBytes) {
+      throw new FetchError(`${sizeLabel}过大，已停止读取以保护本地资源。`, 'http-status', false)
     }
-    return { html: decodeHtml(bytes, response.headers['content-type']) }
+    // JSON 规范要求 UTF-8；不按 HTML 的 content-type / meta 猜编码，避免中文被解码错。
+    const html = options.utf8
+      ? new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+      : decodeHtml(bytes, response.headers['content-type'])
+    return { html }
   } catch (error) {
     if (error instanceof FetchError) {
       throw error
@@ -220,7 +302,7 @@ async function requestOnce(targetUrl, timeoutMs = DEFAULT_TIMEOUT_MS) {
       throw new FetchError(statusMessage(error.response.status), 'http-status', error.response.status >= 500)
     }
     if (/maxcontentlength|maxbodylength/i.test(error.message || '')) {
-      throw new FetchError('页面内容过大，已停止读取以保护本地资源。', 'http-status', false)
+      throw new FetchError(`${sizeLabel}过大，已停止读取以保护本地资源。`, 'http-status', false)
     }
     throw new FetchError('抓取页面失败，请检查网络或规则地址。', 'network', true)
   }
@@ -260,5 +342,46 @@ export async function get(url, options = {}) {
   throw lastError || new FetchError('抓取页面失败，请稍后重试。', 'network')
 }
 
-const fetcher = { get, validatePublicHttpUrl, decodeHtml, FetchError }
+/**
+ * 抓取规则仓库 manifest JSON。
+ * - 复用校验层的全部 SSRF 防护，每跳重定向都重新解析、校验并固定公网 IP；
+ * - 仓库地址只接受域名（拒绝 IP 字面量），超时严格 10 秒且不重试；
+ * - 响应体最多 1 MB，按 UTF-8 解码（兼容 BOM），不做服务端缓存；
+ * - 解析失败统一给中文 FetchError，绝不把英文异常直接透给用户。
+ */
+export async function getJson(url, options = {}) {
+  const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS
+  const maxBytes = Number(options.maxBytes) > 0 ? Number(options.maxBytes) : 1024 * 1024
+  const jsonOptions = {
+    maxBytes,
+    utf8: true,
+    sizeLabel: '仓库文件',
+    accept: 'application/json,text/plain;q=0.9,*/*;q=0.8',
+  }
+  const validationOptions = { rejectIpLiteral: true }
+
+  let current = url
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const resolved = await resolvePublicTarget(current, validationOptions)
+    const result = await requestOnce(resolved.url.toString(), timeoutMs, {
+      ...jsonOptions,
+      addresses: resolved.addresses,
+    })
+    if (!result.redirect) {
+      const text = result.html.charCodeAt(0) === 0xfeff ? result.html.slice(1) : result.html
+      try {
+        return JSON.parse(text)
+      } catch (error) {
+        throw new FetchError('仓库文件不是有效的 JSON，请检查 index.json 内容。', 'invalid-json')
+      }
+    }
+    if (hop === MAX_REDIRECTS) {
+      throw new FetchError('仓库地址跳转次数过多，请检查地址。', 'too-many-redirects')
+    }
+    current = result.redirect
+  }
+  throw new FetchError('读取仓库失败，请稍后重试。', 'network')
+}
+
+const fetcher = { get, getJson, validatePublicHttpUrl, isFixtureTarget, decodeHtml, FetchError }
 export default fetcher

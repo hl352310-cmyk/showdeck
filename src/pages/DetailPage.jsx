@@ -31,20 +31,27 @@ export default function DetailPage() {
     <Link className="btn btn-ghost back-link" to="/">← 返回首页</Link>
   )
 
+  const localRules = ruleService.list()
   const initialDrama = passed.drama || contentService.getCachedDrama(id) || null
+  const cachedRules = initialDrama ? contentService.getCachedRules(initialDrama.id) : []
   const initialRule =
-    ruleService.list().find((rule) => rule.id === (passed.ruleId || initialDrama?.ruleId)) ||
+    localRules.find((rule) => rule.id === (passed.ruleId || initialDrama?.ruleId)) ||
+    cachedRules.find((rule) => rule.id === (passed.ruleId || initialDrama?.ruleId)) ||
+    cachedRules[0] ||
     (initialDrama ? contentService.getCachedRule(initialDrama.id) : null) ||
-    ruleService.list().find((rule) => rule.enabled !== false) ||
+    localRules.find((rule) => rule.enabled !== false) ||
     null
 
   const dramaId = initialDrama ? initialDrama.id : id
   const [drama, setDrama] = useState(initialDrama)
   const [rule, setRule] = useState(initialRule)
+  const [activeDetailUrl, setActiveDetailUrl] = useState(initialDrama ? initialDrama.detailUrl : '')
+  const [switchingSource, setSwitchingSource] = useState(false)
   const [activeSeason, setActiveSeason] = useState(1)
   const [loading, setLoading] = useState(Boolean(initialDrama && initialRule))
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  // 播放器切来源失败后返回这里时，把中文原因带过来，避免用户不知道发生了什么
+  const [notice, setNotice] = useState(() => (typeof passed.notice === 'string' ? passed.notice : ''))
   const [reloadToken, setReloadToken] = useState(0)
   const [localToken, setLocalToken] = useState(0)
   const [following, setFollowing] = useState(() => progressService.isFollowing(dramaId))
@@ -61,11 +68,21 @@ export default function DetailPage() {
   const { skeletonVisible, skeletonLeaving } = useSkeletonExit(loading)
 
   const ruleId = rule ? rule.id : ''
+  const sources = Array.isArray(drama && drama.sources)
+    ? drama.sources
+    : Array.isArray(initialDrama && initialDrama.sources) ? initialDrama.sources : []
   const seasons = drama && Array.isArray(drama.seasons) ? drama.seasons : []
   const currentSeason = seasons.find((season) => season.index === activeSeason) || seasons[0] || null
   const episodeStagger = useStaggerReady(
     currentSeason && Array.isArray(currentSeason.episodes) ? currentSeason.episodes.length : 0,
   )
+
+  // 从播放器带回来的中文提示需要播报一次，之后本地操作照常覆盖它。
+  useEffect(() => {
+    if (typeof passed.notice === 'string' && passed.notice) {
+      announceStatus(passed.notice)
+    }
+  }, [passed.notice])
 
   // 播放器返回 / 其它标签页改动后刷新本地状态，保证角标和追剧按钮不滞后。
   useEffect(() => {
@@ -102,7 +119,7 @@ export default function DetailPage() {
 
   useEffect(() => {
     let active = true
-    if (!initialDrama || !initialRule) {
+    if (!initialDrama || !rule) {
       setLoading(false)
       return () => {
         active = false
@@ -110,8 +127,13 @@ export default function DetailPage() {
     }
     setLoading(true)
     setError('')
+    const detailInput = {
+      ...initialDrama,
+      detailUrl: activeDetailUrl || initialDrama.detailUrl,
+      ruleId: rule.id,
+    }
     contentService
-      .getDetail(initialDrama, initialRule)
+      .getDetail(detailInput, rule)
       .then((fullDrama) => {
         if (!active) {
           return
@@ -119,20 +141,26 @@ export default function DetailPage() {
         setDrama(fullDrama)
         // 回填季 / 集到缓存，首页「继续观看」才能直接跳到播放器
         contentService.rememberDetail(fullDrama)
+        // 多来源时按规则分别记录，播放页切换来源后仍能定位同一集
+        if (Array.isArray(fullDrama.sources) && fullDrama.sources.length > 1) {
+          contentService.rememberSourceDetail(dramaId, rule.id, fullDrama.seasons)
+        }
+        setSwitchingSource(false)
         setLoading(false)
       })
       .catch((detailError) => {
         if (!active) {
           return
         }
-        setDrama(initialDrama)
+        setDrama({ ...initialDrama, detailUrl: detailInput.detailUrl })
         setError(detailError.message || '加载详情失败，请稍后重试。')
+        setSwitchingSource(false)
         setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [dramaId, ruleId, reloadToken])
+  }, [dramaId, ruleId, reloadToken, activeDetailUrl])
 
   // 首次拿到季列表时，优先落在最近观看的那一季。
   useEffect(() => {
@@ -212,6 +240,34 @@ export default function DetailPage() {
     } catch (storageError) {
       setNotice(storageError.message || '操作失败，请重试。')
     }
+  }
+
+  /**
+   * 多来源切换：只改变当前用的规则和详情地址，剩下的加载交给上面的详情 effect。
+   * 每个来源的分集结构由 effect 按规则回填缓存，已导入的规则不会被覆盖。
+   */
+  function handleSwitchSource(source) {
+    if (!source || source.ruleId === ruleId) {
+      return
+    }
+    const nextRule =
+      localRules.find((item) => item.id === source.ruleId) ||
+      contentService.getCachedRules(dramaId).find((item) => item.id === source.ruleId) ||
+      null
+    if (!nextRule) {
+      const text = '没有找到该来源对应的规则，请到「规则」页检查是否已启用。'
+      setNotice(text)
+      announceStatus(text)
+      return
+    }
+    setSwitchingSource(true)
+    setError('')
+    seasonInitialized.current = false
+    setRule(nextRule)
+    setActiveDetailUrl(source.detailUrl || (initialDrama && initialDrama.detailUrl) || '')
+    const text = `已切换到来源「${source.ruleName || '未命名来源'}」，正在重新加载分集。`
+    setNotice(text)
+    announceStatus(text)
   }
 
   /** 进入播放页；切集上下文提前保存，保证播放器刷新可用。 */
@@ -341,6 +397,34 @@ export default function DetailPage() {
           {notice ? <StatusMessage variant="info" className="inline-notice" description={notice} autoDismiss /> : null}
         </div>
       </section>
+
+      {sources.length > 1 ? (
+        <section className="panel source-panel" aria-labelledby="source-panel-title">
+          <div className="home-section-header">
+            <h2 id="source-panel-title">切换来源</h2>
+            <span className="section-hint">{sources.length} 个来源 · 由你的规则提供</span>
+          </div>
+          <div className="source-list">
+            {sources.map((source, index) => {
+              const active = source.ruleId === ruleId
+              return (
+                <button
+                  type="button"
+                  className={`source-button${active ? ' is-active' : ''}`}
+                  key={`${source.ruleId || 'rule'}-${source.detailUrl || index}`}
+                  onClick={() => handleSwitchSource(source)}
+                  disabled={switchingSource || loading}
+                  aria-pressed={active}
+                >
+                  <strong>{source.ruleName || '未命名来源'}</strong>
+                  <span>{source.siteUrl || '来源地址未标注'}</span>
+                </button>
+              )
+            })}
+          </div>
+          <p className="source-hint">切换来源会重新加载这部剧的分集；播放地址由所选来源的规则解析。</p>
+        </section>
+      ) : null}
 
       {hasMetaToken && (metaLoading || metaInfo || metaError) ? (
         <section className="panel meta-panel" aria-labelledby="meta-panel-title">

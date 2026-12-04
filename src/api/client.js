@@ -21,6 +21,38 @@ function toSearchParams(params) {
   return searchParams
 }
 
+/** 把 fetch 的各类异常统一成中文错误，保持 GET / POST 行为一致。 */
+function normalizeError(error) {
+  if (error.name === 'AbortError') {
+    return new Error('请求超时，请稍后重试。')
+  }
+  if (error instanceof TypeError) {
+    return new Error('无法连接本地服务，请确认已运行 npm run dev。')
+  }
+  return error
+}
+
+/** 读取并解包统一响应体；HTTP 非 2xx 与 code 非 0 都直接抛中文 Error。 */
+async function readResponse(response) {
+  let body = null
+  try {
+    body = await response.json()
+  } catch (error) {
+    throw new Error('服务返回的数据格式不正确，请稍后重试。')
+  }
+  if (!response.ok) {
+    const message = body && typeof body.message === 'string' && body.message ? body.message : ''
+    throw new Error(message || '请求失败，请稍后重试。')
+  }
+  if (!body || typeof body !== 'object' || !('code' in body)) {
+    throw new Error('服务返回的数据格式不正确，请稍后重试。')
+  }
+  if (body.code !== 0) {
+    throw new Error(body.message || '请求失败，请稍后重试。')
+  }
+  return body
+}
+
 /**
  * 发起 GET 请求，返回完整的 ApiResponse：{ code, data, message }。
  * options.headers 用于可选联网特性传自带 Token（只经请求头，不进 URL、不写日志）。
@@ -42,43 +74,57 @@ export async function get(path, params = {}, options = {}) {
       cache: 'no-store',
       headers: { Accept: 'application/json', ...extraHeaders },
     })
-
-    let body = null
-    try {
-      body = await response.json()
-    } catch (error) {
-      throw new Error('服务返回的数据格式不正确，请稍后重试。')
-    }
-
-    if (!response.ok) {
-      const message = body && typeof body.message === 'string' && body.message ? body.message : ''
-      throw new Error(message || '请求失败，请稍后重试。')
-    }
-    if (!body || typeof body !== 'object' || !('code' in body)) {
-      throw new Error('服务返回的数据格式不正确，请稍后重试。')
-    }
-    if (body.code !== 0) {
-      throw new Error(body.message || '请求失败，请稍后重试。')
-    }
-    return body
+    return await readResponse(response)
   } catch (error) {
-    if (error.name === 'AbortError') {
-      throw new Error('请求超时，请稍后重试。')
-    }
-    if (error instanceof TypeError) {
-      throw new Error('无法连接本地服务，请确认已运行 npm run dev。')
-    }
-    throw error
+    throw normalizeError(error)
   } finally {
     clearTimeout(timer)
   }
 }
 
-/** 常用快捷方式：只取 data 字段。 */
+/**
+ * 发起 POST JSON 请求，返回完整的 ApiResponse。
+ * 规则仓库拉取走此通道：仓库地址放在请求体里，不进日志、不进查询串。
+ */
+export async function post(path, payload = {}, options = {}) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
+  const extra = options && typeof options === 'object' ? options : {}
+  const extraHeaders = extra.headers && typeof extra.headers === 'object' && !Array.isArray(extra.headers)
+    ? extra.headers
+    : {}
+
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      signal: controller.signal,
+      cache: 'no-store',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json;charset=utf-8',
+        ...extraHeaders,
+      },
+      body: JSON.stringify(payload === undefined ? {} : payload),
+    })
+    return await readResponse(response)
+  } catch (error) {
+    throw normalizeError(error)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** 常用快捷方式：GET 只取 data 字段。 */
 export async function getData(path, params = {}, options = {}) {
   const response = await get(path, params, options)
   return response.data
 }
 
-const apiClient = { get, getData }
+/** 常用快捷方式：POST 只取 data 字段。 */
+export async function postData(path, payload = {}, options = {}) {
+  const response = await post(path, payload, options)
+  return response.data
+}
+
+const apiClient = { get, post, getData, postData }
 export default apiClient
