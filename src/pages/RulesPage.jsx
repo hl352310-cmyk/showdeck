@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react'
+import TemplatePreview from '../components/TemplatePreview.jsx'
 import sampleRule from '../data/sampleRule.json'
-import { DISCLAIMER_TEXT } from '../models/schemas.js'
+import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT } from '../models/schemas.js'
+import { enableTemplate, isBuiltinRule, listTemplates } from '../services/builtinTemplateService.js'
 import ruleService from '../services/ruleService.js'
 
 // 把示例规则格式化成方便阅读、也方便修改的文本
@@ -10,6 +12,12 @@ export default function RulesPage() {
   const [rules, setRules] = useState([])
   const [inputText, setInputText] = useState('')
   const [message, setMessage] = useState({ type: 'info', text: '' })
+  const [templates, setTemplates] = useState([])
+  const [templateError, setTemplateError] = useState('')
+  const [preview, setPreview] = useState(null)
+  const [editingId, setEditingId] = useState('')
+  const [editText, setEditText] = useState('')
+  const [editError, setEditError] = useState('')
 
   /** 从本地重新读取规则列表，保证界面和存储一致。 */
   function refreshRules() {
@@ -20,9 +28,23 @@ export default function RulesPage() {
     }
   }
 
-  // 页面一打开就加载已有规则
+  /** 从随包静态数据读取内置模板；个别损坏时给出中文降级提示。 */
+  function refreshTemplates() {
+    try {
+      const result = listTemplates()
+      setTemplates(result.templates)
+      setTemplateError(result.error)
+    } catch (error) {
+      setTemplates([])
+      setTemplateError('内置模板读取失败，暂时无法显示。你仍可导入自己的规则，已有数据不受影响。')
+      console.warn('内置模板读取失败：', error)
+    }
+  }
+
+  // 页面一打开就加载已有规则与内置模板
   useEffect(() => {
     refreshRules()
+    refreshTemplates()
   }, [])
 
   /** 导入一段 JSON；失败时只显示中文提示，绝不写入本地。 */
@@ -48,6 +70,20 @@ export default function RulesPage() {
     importText(SAMPLE_TEXT)
   }
 
+  /** 启用内置模板：复制成一条普通用户规则，之后可在下方列表编辑/停用/删除。 */
+  function handleEnableTemplate(template) {
+    try {
+      const rule = enableTemplate(template)
+      refreshRules()
+      setMessage({
+        type: 'success',
+        text: `已启用模板「${rule.name}」，可在下方列表编辑、停用或删除。请填入你有权限访问的站点地址。`,
+      })
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || '模板启用失败，请重试。' })
+    }
+  }
+
   function handleToggle(id) {
     try {
       const rule = ruleService.toggle(id)
@@ -58,9 +94,42 @@ export default function RulesPage() {
     }
   }
 
+  /** 进入编辑：把当前规则完整 JSON 放进文本框，用户可改 siteUrl 与选择器。 */
+  function handleEdit(rule) {
+    setEditingId(rule.id)
+    setEditText(JSON.stringify(rule, null, 2))
+    setEditError('')
+  }
+
+  /** 保存编辑：走 ruleService 的校验与写盘，失败时保留输入框并显示中文提示。 */
+  function handleSaveEdit(id) {
+    try {
+      const rule = ruleService.updateFromJson(id, editText)
+      setEditingId('')
+      setEditText('')
+      setEditError('')
+      refreshRules()
+      setMessage({ type: 'success', text: `规则「${rule.name}」已保存。` })
+    } catch (error) {
+      const text = error.message || '保存失败，请检查规则内容。'
+      setEditError(text)
+      setMessage({ type: 'error', text })
+    }
+  }
+
+  /** 取消编辑：丢弃文本框内容，不写本地。 */
+  function handleCancelEdit() {
+    setEditingId('')
+    setEditText('')
+    setEditError('')
+  }
+
   function handleRemove(id) {
     try {
       ruleService.remove(id)
+      if (editingId === id) {
+        handleCancelEdit()
+      }
       refreshRules()
       setMessage({ type: 'success', text: '规则已删除。' })
     } catch (error) {
@@ -78,6 +147,64 @@ export default function RulesPage() {
       <div className="disclaimer-banner" role="note">
         {DISCLAIMER_TEXT}
       </div>
+
+      <section className="panel builtin-panel">
+        <div className="builtin-head">
+          <div>
+            <h2>内置规则模板</h2>
+            <p className="builtin-subtitle">只读 · 随应用附带 · 默认不启用</p>
+          </div>
+          <span className="builtin-badge">内置 · 只读</span>
+        </div>
+
+        <div className="disclaimer-banner builtin-notice" role="note">
+          {BUILTIN_RULES_DISCLAIMER_TEXT}
+        </div>
+
+        {templateError ? (
+          <p className="message message-error" role="alert">
+            {templateError}
+          </p>
+        ) : null}
+
+        {templates.length === 0 && !templateError ? (
+          <div className="empty-state empty-compact">
+            <p>内置模板暂时不可用。</p>
+            <p>你仍可使用下方「导入规则」功能，已有规则不受影响。</p>
+          </div>
+        ) : (
+          <ul className="template-list">
+            {templates.map((template) => (
+              <li className="template-option" key={template.id}>
+                <div className="template-option-text">
+                  <strong>{template.name}</strong>
+                  <span>{template.description}</span>
+                </div>
+                <div className="template-actions">
+                  <button
+                    type="button"
+                    className="btn btn-small"
+                    onClick={() => setPreview(template)}
+                  >
+                    预览
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-small btn-secondary"
+                    onClick={() => handleEnableTemplate(template)}
+                  >
+                    启用
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <p className="builtin-hint">
+          提示：模板不含真实站点，启用后请在下方列表填入你有权限访问的站点地址。
+        </p>
+      </section>
 
       <section className="panel">
         <h2>导入规则</h2>
@@ -117,31 +244,87 @@ export default function RulesPage() {
         ) : (
           <ul className="rule-list">
             {rules.map((rule) => (
-              <li className="rule-item" key={rule.id}>
-                <div className="rule-main">
-                  <strong className="rule-name">{rule.name}</strong>
-                  <span className="rule-site">{rule.siteUrl}</span>
-                  <span className={`rule-status ${rule.enabled ? 'is-on' : 'is-off'}`}>
-                    {rule.enabled ? '已启用' : '已停用'}
-                  </span>
-                </div>
-                <div className="rule-actions">
-                  <button type="button" className="btn btn-small" onClick={() => handleToggle(rule.id)}>
-                    {rule.enabled ? '停用' : '启用'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-small btn-danger"
-                    onClick={() => handleRemove(rule.id)}
-                  >
-                    删除
-                  </button>
-                </div>
+              <li
+                className={`rule-item${editingId === rule.id ? ' is-editing' : ''}`}
+                key={rule.id}
+              >
+                {editingId === rule.id ? (
+                  <div className="rule-edit">
+                    <label className="field-label" htmlFor={`rule-edit-${rule.id}`}>
+                      编辑规则 JSON（可修改站点地址与选择器）
+                    </label>
+                    <textarea
+                      id={`rule-edit-${rule.id}`}
+                      className="rule-input rule-edit-input"
+                      value={editText}
+                      onChange={(event) => {
+                        setEditText(event.target.value)
+                        setEditError('')
+                      }}
+                      spellCheck={false}
+                    />
+                    {editError ? (
+                      <p className="message message-error" role="alert">
+                        {editError}
+                      </p>
+                    ) : null}
+                    <div className="button-row">
+                      <button
+                        type="button"
+                        className="btn btn-small btn-primary"
+                        onClick={() => handleSaveEdit(rule.id)}
+                      >
+                        保存
+                      </button>
+                      <button type="button" className="btn btn-small" onClick={handleCancelEdit}>
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="rule-main">
+                      <strong className="rule-name">{rule.name}</strong>
+                      <span
+                        className={`rule-source ${isBuiltinRule(rule) ? 'is-builtin' : 'is-custom'}`}
+                      >
+                        {isBuiltinRule(rule) ? '内置' : '自定义'}
+                      </span>
+                      <span className="rule-site">{rule.siteUrl}</span>
+                      <span className={`rule-status ${rule.enabled ? 'is-on' : 'is-off'}`}>
+                        {rule.enabled ? '已启用' : '已停用'}
+                      </span>
+                    </div>
+                    <div className="rule-actions">
+                      <button type="button" className="btn btn-small" onClick={() => handleEdit(rule)}>
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        onClick={() => handleToggle(rule.id)}
+                      >
+                        {rule.enabled ? '停用' : '启用'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-small btn-danger"
+                        onClick={() => handleRemove(rule.id)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </>
+                )}
               </li>
             ))}
           </ul>
         )}
       </section>
+
+      {preview ? (
+        <TemplatePreview template={preview} onClose={() => setPreview(null)} />
+      ) : null}
     </div>
   )
 }

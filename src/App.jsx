@@ -1,5 +1,7 @@
-import React, { Component, useEffect } from 'react'
+import React, { Component, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import OnboardingGuide from './components/OnboardingGuide.jsx'
+import { listTemplates } from './services/builtinTemplateService.js'
 import HomePage from './pages/HomePage.jsx'
 import DetailPage from './pages/DetailPage.jsx'
 import PlayerPage from './pages/PlayerPage.jsx'
@@ -64,6 +66,11 @@ const NAV_ITEMS = [
 
 export default function App() {
   const location = useLocation()
+
+  // 首次启动引导：只对没有任何本地数据的大白用户展示一次。
+  // 模板读取是同步的静态数据，量很小，不会阻塞首屏交互。
+  const [showOnboarding, setShowOnboarding] = useState(() => settingsService.shouldShowOnboarding())
+  const [guideTemplates] = useState(() => listTemplates().templates)
 
   // 深色是默认主题；页面加载与本地设置变化时都同步到根节点。
   useEffect(() => {
@@ -130,6 +137,10 @@ export default function App() {
           ))}
         </nav>
       </div>
+
+      {showOnboarding ? (
+        <OnboardingGuide templates={guideTemplates} onDone={() => setShowOnboarding(false)} />
+      ) : null}
     </AppErrorBoundary>
   )
 }

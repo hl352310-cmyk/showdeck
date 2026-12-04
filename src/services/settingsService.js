@@ -17,8 +17,38 @@ function normalize(raw) {
       typeof raw.rememberProgress === 'boolean' ? raw.rememberProgress : defaults.rememberProgress,
     showDisclaimer:
       typeof raw.showDisclaimer === 'boolean' ? raw.showDisclaimer : defaults.showDisclaimer,
+    onboardingCompleted:
+      typeof raw.onboardingCompleted === 'boolean'
+        ? raw.onboardingCompleted
+        : defaults.onboardingCompleted,
     theme: raw.theme === 'light' || raw.theme === 'dark' ? raw.theme : defaults.theme,
   }
+}
+
+/**
+ * 判断本机是否已有用户数据。只要规则/进度/历史/追剧任一项非空，就视为老用户。
+ * 读取损坏的键时 storage 会自动清理并回退，这里按「没有数据」处理。
+ */
+function hasLocalData() {
+  const keys = [
+    STORAGE_KEYS.RULES,
+    STORAGE_KEYS.PROGRESS,
+    STORAGE_KEYS.HISTORY,
+    STORAGE_KEYS.FOLLOWING,
+  ]
+  return keys.some((key) => {
+    const value = storage.get(key, null)
+    if (value === null || value === undefined) {
+      return false
+    }
+    if (Array.isArray(value)) {
+      return value.length > 0
+    }
+    if (typeof value === 'object') {
+      return Object.keys(value).length > 0
+    }
+    return true
+  })
 }
 
 /** 读取全部设置，永远返回完整对象。 */
@@ -41,5 +71,29 @@ export function isRememberProgress() {
   return getSettings().rememberProgress
 }
 
-const settingsService = { getSettings, updateSettings, isRememberProgress }
+/**
+ * 是否需要展示首次启动引导。
+ * 新用户（没有任何本地数据）展示一次；老用户或已完成引导的用户不再打扰。
+ */
+export function shouldShowOnboarding() {
+  const raw = storage.get(STORAGE_KEYS.SETTINGS, null)
+  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+    // 已有设置文件说明是升级安装的老用户，或已经走过引导，不强制重看
+    return false
+  }
+  return !hasLocalData()
+}
+
+/** 标记首次启动引导已完成；写盘失败只记本地日志，不阻塞进入应用。 */
+export function completeOnboarding() {
+  return updateSettings({ onboardingCompleted: true })
+}
+
+const settingsService = {
+  getSettings,
+  updateSettings,
+  isRememberProgress,
+  shouldShowOnboarding,
+  completeOnboarding,
+}
 export default settingsService

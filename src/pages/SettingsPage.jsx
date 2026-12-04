@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { DISCLAIMER_TEXT } from '../models/schemas.js'
+import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT } from '../models/schemas.js'
 import settingsService from '../services/settingsService.js'
 
 /** 设置页：记住播放进度开关 + 主题切换 + 常驻免责声明。 */
@@ -119,9 +119,16 @@ export default function SettingsPage() {
         </p>
       ) : null}
 
-      <div className="disclaimer-banner" role="note">
-        {DISCLAIMER_TEXT}
-      </div>
+      <section className="panel settings-panel">
+        <h2>关于规则</h2>
+        <p className="setting-desc">
+          规则可随时在「规则」页导入、编辑、停用或删除；内置模板默认不启用，是否启用由你决定。
+        </p>
+        <div className="disclaimer-banner settings-disclaimer" role="note">
+          <p>{DISCLAIMER_TEXT}</p>
+          <p>{BUILTIN_RULES_DISCLAIMER_TEXT}</p>
+        </div>
+      </section>
     </div>
   )
 }

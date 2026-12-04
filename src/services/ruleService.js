@@ -125,6 +125,96 @@ export function importFromJson(text) {
   return rule
 }
 
+/**
+ * 把补丁合并到已有规则：顶层字段逐项覆盖，三组选择器按字段粒度合并。
+ * 这样「只改 siteUrl」或「只改某个选择器」都不会丢掉其它字段。
+ */
+function mergeRulePatch(existing, patch) {
+  const existingSelectors =
+    existing.selectors !== null && typeof existing.selectors === 'object' && !Array.isArray(existing.selectors)
+      ? existing.selectors
+      : {}
+  const patchSelectors =
+    patch.selectors !== null && typeof patch.selectors === 'object' && !Array.isArray(patch.selectors)
+      ? patch.selectors
+      : {}
+
+  const selectors = {}
+  for (const group of ['search', 'detail', 'play']) {
+    const base = existingSelectors[group]
+    const extra = patchSelectors[group]
+    const baseObject = base !== null && typeof base === 'object' && !Array.isArray(base) ? base : {}
+    const extraObject = extra !== null && typeof extra === 'object' && !Array.isArray(extra) ? extra : {}
+    selectors[group] = { ...baseObject, ...extraObject }
+  }
+
+  return normalizeRule({ ...existing, ...patch, selectors })
+}
+
+/**
+ * 更新一条已有规则（支持完整对象或局部补丁）。
+ * id、createdAt 与来源标识保持不变，避免编辑后覆盖别的规则或丢失来源。
+ * 校验失败时抛中文 Error，且不写入本地。
+ */
+export function update(id, nextData) {
+  if (typeof id !== 'string' || id.trim() === '') {
+    throw new Error('没有找到这条规则，可能已经被删除了。')
+  }
+  if (nextData === null || typeof nextData !== 'object' || Array.isArray(nextData)) {
+    throw new Error('规则内容必须是一个 JSON 对象。')
+  }
+
+  const rules = readRules()
+  const index = rules.findIndex((rule) => rule.id === id)
+  if (index === -1) {
+    throw new Error('没有找到这条规则，可能已经被删除了。')
+  }
+
+  const merged = mergeRulePatch(rules[index], nextData)
+  merged.id = id
+  merged.createdAt = typeof rules[index].createdAt === 'string' && rules[index].createdAt
+    ? rules[index].createdAt
+    : nowIso()
+  // 内置模板启用后仍保留来源标识，编辑操作不会把它变成「自定义」
+  if (typeof rules[index].source === 'string') {
+    merged.source = rules[index].source
+  } else {
+    delete merged.source
+  }
+  merged.name = typeof merged.name === 'string' ? merged.name.trim() : ''
+  merged.siteUrl = typeof merged.siteUrl === 'string' ? merged.siteUrl.trim() : ''
+
+  const check = validate(merged)
+  if (!check.ok) {
+    throw new Error(check.msg)
+  }
+
+  const nextRules = [...rules]
+  nextRules[index] = merged
+  writeRules(nextRules)
+  return merged
+}
+
+/**
+ * 从 JSON 文本更新一条规则，成功返回更新后的 Rule。
+ * JSON 解析失败、校验失败时抛中文 Error，绝不写入本地。
+ */
+export function updateFromJson(id, text) {
+  if (typeof text !== 'string' || text.trim() === '') {
+    throw new Error('请先填写规则 JSON 内容。')
+  }
+  let raw
+  try {
+    raw = JSON.parse(text)
+  } catch (error) {
+    throw new Error('JSON 格式不正确，请检查括号、逗号和引号后重试。')
+  }
+  return update(id, raw)
+}
+
+/** team-lead 指定的更新入口名：与 update 完全等价，接受完整对象或局部补丁。 */
+export const updateRule = update
+
 /** 切换某条规则的启用状态，返回更新后的规则。 */
 export function toggle(id) {
   const rules = readRules()
@@ -148,5 +238,14 @@ export function remove(id) {
   writeRules(next)
 }
 
-const ruleService = { importFromJson, list, toggle, remove, validate }
+const ruleService = {
+  importFromJson,
+  updateRule,
+  update,
+  updateFromJson,
+  list,
+  toggle,
+  remove,
+  validate,
+}
 export default ruleService

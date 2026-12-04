@@ -21,6 +21,14 @@ export const MAX_RULES = 5
 export const DISCLAIMER_TEXT =
   '本应用不托管、不分发任何内容，仅提供规则解析与本地播放管理；请遵守相关法律法规。'
 
+// 内置规则模板专用说明：首次启动引导、规则页内置区、设置页、README 四处共用同一文案
+export const BUILTIN_RULES_DISCLAIMER_TEXT =
+  '本应用附带的是通用解析规则模板，仅描述如何从网页结构中提取信息，不含任何影视内容，也不指向或推广任何站点。模板默认不启用；是否启用、访问哪个站点，由你自行决定并须遵守当地法律与目标站点服务条款。'
+
+// 内置模板启用后写入普通规则的来源标识，同时体现在规则名称后缀上
+export const BUILTIN_RULE_SOURCE = 'builtin'
+export const BUILTIN_RULE_NAME_SUFFIX = '（内置）'
+
 /** 返回 ISO 8601 格式的时间字符串。 */
 export function nowIso() {
   return new Date().toISOString()
@@ -134,6 +142,8 @@ export function createDefaultSettings() {
   return {
     rememberProgress: true,
     showDisclaimer: true,
+    // 首次启动引导：新用户展示一次，进入应用时写回；老用户由 settingsService 判定不打扰
+    onboardingCompleted: false,
     // 与 App 的初始主题保持一致：没有设置过时默认深色
     theme: 'dark',
   }
