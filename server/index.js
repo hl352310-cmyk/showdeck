@@ -1,5 +1,6 @@
 import express from 'express'
 import cors from 'cors'
+import axios from 'axios'
 import fetcher, { FetchError } from './fetcher.js'
 import parser, { ParserError } from './parser.js'
 import { validateRule } from '../src/models/schemas.js'
@@ -10,6 +11,17 @@ import { validateRule } from '../src/models/schemas.js'
  */
 const app = express()
 const PORT = Number(process.env.PORT) || 3000
+
+/* ------------------------------------------------------------------ *
+ * 元数据代理（TMDB，只读）
+ * Token 由用户在设置页自带，只经请求头传入；不写日志、不回显、不持久化。
+ * 下面两个环境变量仅供本地离线联调 mock 使用，不含任何 Key；默认始终走官方只读 API。
+ * ------------------------------------------------------------------ */
+const TMDB_BASE = (process.env.DRAMA_HUB_TMDB_BASE || 'https://api.themoviedb.org/3').replace(/\/+$/, '')
+const TMDB_IMAGE_BASE = (process.env.DRAMA_HUB_TMDB_IMAGE_BASE || 'https://image.tmdb.org/t/p/w500').replace(/\/+$/, '')
+const META_TIMEOUT_MS = 10000
+const META_RETRY_MS = 250
+const MAX_META_ITEMS = 10
 
 app.use(cors())
 app.use(express.json())
@@ -75,6 +87,161 @@ function readRequired(value, label) {
   return value.trim()
 }
 
+/** 从请求头（或请求体）读取用户自带 Token；不打印、不回显、不持久化。 */
+function readMetaToken(req) {
+  const header = req.headers['x-tmdb-token']
+  const auth = req.headers.authorization
+  const bodyToken = req.body && typeof req.body === 'object' ? req.body.token : ''
+  let token = ''
+  if (Array.isArray(header)) {
+    token = header[0] || ''
+  } else if (typeof header === 'string') {
+    token = header
+  }
+  if (!token && typeof auth === 'string' && /^Bearer\s+/i.test(auth)) {
+    token = auth.replace(/^Bearer\s+/i, '')
+  }
+  if (!token && typeof bodyToken === 'string') {
+    token = bodyToken
+  }
+  token = token.trim()
+  if (!token) {
+    throw new RouteError('尚未配置 TMDB Read Access Token，请先在「设置 → 元数据」填写。', 400)
+  }
+  if (token.length > 512 || /\s/.test(token)) {
+    throw new RouteError('TMDB Token 格式不正确，请检查后重新填写。', 400)
+  }
+  return token
+}
+
+/** 只接受纯数字 TMDB ID，避免把用户可控字符串拼进第三方 URL。 */
+function readTmdbId(raw) {
+  const value = readRequired(raw, 'TMDB ID')
+  if (!/^\d+$/.test(value)) {
+    throw new RouteError('TMDB ID 格式不正确。', 400)
+  }
+  return value
+}
+
+/** 极简延时，用于限流 / 服务端错误的一次重试。 */
+function metaDelay(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+/**
+ * 调 TMDB 只读接口：10s 超时，网络错误 / 429 / 5xx 重试一次，失败一律给中文提示。
+ * Token 只放在 Authorization 头里，不进 URL、不进日志、不进错误文案。
+ */
+async function tmdbRequest(path, token, params = {}) {
+  let lastError = new RouteError('TMDB 暂时不可用，请稍后重试。', 502)
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response = null
+    try {
+      response = await axios.get(`${TMDB_BASE}${path}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        params: { language: 'zh-CN', ...params },
+        timeout: META_TIMEOUT_MS,
+        maxContentLength: 2 * 1024 * 1024,
+        validateStatus: () => true,
+      })
+    } catch (error) {
+      // 统一替换底层英文报错，避免 axios 把请求细节带到日志里
+      lastError = new RouteError('连接 TMDB 失败，请检查网络后重试。', 504)
+    }
+    if (response) {
+      const status = response.status
+      if (status >= 200 && status < 300) {
+        if (!response.data || typeof response.data !== 'object') {
+          throw new RouteError('TMDB 返回的数据格式不正确，请稍后重试。', 502)
+        }
+        return response.data
+      }
+      if (status === 401 || status === 403) {
+        throw new RouteError('TMDB Token 无效或已过期，请在设置页重新填写。', 401)
+      }
+      if (status === 429) {
+        lastError = new RouteError('TMDB 请求过于频繁，请稍后再试。', 429)
+      } else if (status >= 500) {
+        lastError = new RouteError('TMDB 服务暂时不可用，请稍后再试。', 502)
+      } else {
+        throw new RouteError('TMDB 请求失败，请稍后重试。', 502)
+      }
+    }
+    if (attempt === 0) {
+      await metaDelay(META_RETRY_MS)
+    }
+  }
+  throw lastError
+}
+
+/** TMDB 海报只接受以 / 开头的安全路径，避免把任意外链当成图片地址。 */
+function toPosterUrl(posterPath) {
+  if (typeof posterPath !== 'string' || !/^\/[A-Za-z0-9_.-]+$/.test(posterPath)) {
+    return ''
+  }
+  return `${TMDB_IMAGE_BASE}${posterPath}`
+}
+
+/** 从 YYYY-MM-DD 取年份。 */
+function toYear(dateText) {
+  const matched = /^(\d{4})/.exec(typeof dateText === 'string' ? dateText : '')
+  return matched ? Number(matched[1]) : 0
+}
+
+/** 评分保留一位小数，非数字统一记 0。 */
+function toScore(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 10) / 10 : 0
+}
+
+/** 搜索 / 关联共用的精简剧集结构，绝不包含 Token 或请求细节。 */
+function normalizeTv(item) {
+  if (!item || typeof item !== 'object') {
+    return null
+  }
+  const id = Number(item.id)
+  if (!Number.isInteger(id) || id <= 0) {
+    return null
+  }
+  return {
+    tmdbId: id,
+    title: typeof item.name === 'string' ? item.name : typeof item.title === 'string' ? item.title : '',
+    originalTitle: typeof item.original_name === 'string' ? item.original_name : '',
+    year: toYear(item.first_air_date),
+    overview: typeof item.overview === 'string' ? item.overview : '',
+    posterUrl: toPosterUrl(item.poster_path),
+    voteAverage: toScore(item.vote_average),
+    firstAirDate: typeof item.first_air_date === 'string' ? item.first_air_date : '',
+  }
+}
+
+/** 详情在精简结构之上补下一集播出日期，供详情页展示与日程导入使用。 */
+function normalizeDetail(item) {
+  const base = normalizeTv(item)
+  if (!base) {
+    return null
+  }
+  const next = item.next_episode_to_air
+  const nextEpisode = next && typeof next === 'object' ? {
+    airDate: typeof next.air_date === 'string' ? next.air_date : '',
+    season: Number(next.season_number) || 0,
+    episode: Number(next.episode_number) || 0,
+    title: typeof next.name === 'string' ? next.name : '',
+  } : null
+  return {
+    ...base,
+    status: typeof item.status === 'string' ? item.status : '',
+    genres: Array.isArray(item.genres)
+      ? item.genres
+        .map((genre) => (genre && typeof genre.name === 'string' ? genre.name : ''))
+        .filter(Boolean)
+        .slice(0, 5)
+      : [],
+    nextEpisode,
+  }
+}
+
 /** 按规则模板生成搜索地址，并做一次安全校验（不真正请求）。 */
 async function buildSearchUrl(rule, keyword) {
   const site = String(rule.siteUrl).replace(/\/+$/, '')
@@ -137,6 +304,51 @@ app.get('/api/play', async (req, res) => {
     }
     const html = await fetcher.get(safeUrl)
     ok(res, parser.parsePlay(html, rule, safeUrl))
+  } catch (error) {
+    fail(res, error)
+  }
+})
+
+/**
+ * TMDB 搜索：用户自带 Token 经 header 传入；只返回精简字段，最多 10 条。
+ * 未配置 Token / 限流 / 网络失败都由 tmdbRequest 转成中文错误，沿用统一响应格式。
+ */
+app.get('/api/meta/search', async (req, res) => {
+  try {
+    const token = readMetaToken(req)
+    const keyword = readRequired(req.query.q, '搜索关键词')
+    const data = await tmdbRequest('/search/tv', token, { query: keyword, include_adult: 'false', page: 1 })
+    const results = Array.isArray(data.results) ? data.results : []
+    ok(res, results.slice(0, MAX_META_ITEMS).map(normalizeTv).filter(Boolean))
+  } catch (error) {
+    fail(res, error)
+  }
+})
+
+/** TMDB 详情：含下一集播出日期，供详情页展示与「在追剧」日程导入使用。 */
+app.get('/api/meta/detail', async (req, res) => {
+  try {
+    const token = readMetaToken(req)
+    const id = readTmdbId(req.query.id)
+    const data = await tmdbRequest(`/tv/${id}`, token)
+    const detail = normalizeDetail(data)
+    if (!detail) {
+      throw new RouteError('TMDB 详情数据格式不正确，请稍后重试。', 502)
+    }
+    ok(res, detail)
+  } catch (error) {
+    fail(res, error)
+  }
+})
+
+/** TMDB 相关剧集：同语言精简列表，最多 10 条。 */
+app.get('/api/meta/similar', async (req, res) => {
+  try {
+    const token = readMetaToken(req)
+    const id = readTmdbId(req.query.id)
+    const data = await tmdbRequest(`/tv/${id}/similar`, token, { page: 1 })
+    const results = Array.isArray(data.results) ? data.results : []
+    ok(res, results.slice(0, MAX_META_ITEMS).map(normalizeTv).filter(Boolean))
   } catch (error) {
     fail(res, error)
   }

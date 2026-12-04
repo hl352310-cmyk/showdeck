@@ -35,6 +35,18 @@ export const BUILTIN_RULE_NAME_SUFFIX = '（内置）'
 export const RULE_SHARE_DISCLAIMER_TEXT =
   '规则仅含解析配置，不含内容；请仅分享你有权使用的规则，遵守目标站点条款。'
 
+// 元数据（可选联网）：TMDB 官方要求的署名原文，逐字保留英文，不放进日志。
+export const TMDB_ATTRIBUTION_TEXT =
+  'This product uses the TMDB API but is not endorsed or certified by TMDB.'
+
+// 元数据区的隐私说明：与「用户自带 Key、只存本机」的底线一致。
+export const METADATA_PRIVACY_TEXT =
+  '仅你本机保存，不上传、不收集；不填则完全离线，不影响追剧。'
+
+// 未配置 Token 时各服务共用的中文提示（只提示，不报错、不白屏）。
+export const NO_METADATA_TOKEN_HINT =
+  '尚未配置 TMDB Read Access Token，请在「设置 → 元数据」填写后使用。'
+
 /** 返回 ISO 8601 格式的时间字符串。 */
 export function nowIso() {
   return new Date().toISOString()
@@ -158,6 +170,11 @@ export function createDefaultCalendarEntry() {
   }
 }
 
+/** 元数据（可选）默认设置：Token 永远为空，只由用户在设置页填写并存本机。 */
+export function createDefaultMetadataSettings() {
+  return { token: '' }
+}
+
 export function createDefaultSettings() {
   return {
     rememberProgress: true,
@@ -166,6 +183,8 @@ export function createDefaultSettings() {
     onboardingCompleted: false,
     // 与 App 的初始主题保持一致：没有设置过时默认深色
     theme: 'dark',
+    // 可选联网元数据：老数据没有该字段时由 settingsService.normalize 补齐
+    metadata: createDefaultMetadataSettings(),
   }
 }
 

@@ -2,8 +2,15 @@ import React, { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import ErrorNotice from '../components/ErrorNotice.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
-import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT } from '../models/schemas.js'
+import {
+  BUILTIN_RULES_DISCLAIMER_TEXT,
+  DISCLAIMER_TEXT,
+  METADATA_PRIVACY_TEXT,
+  NO_METADATA_TOKEN_HINT,
+  TMDB_ATTRIBUTION_TEXT,
+} from '../models/schemas.js'
 import settingsService from '../services/settingsService.js'
+import metadataService from '../services/metadataService.js'
 import { announceStatus } from '../utils/announcer.js'
 
 // 与 styles.css 的 --duration-normal / --theme-fade 同值；修改令牌时必须同步此处。
@@ -17,10 +24,16 @@ let themeTimer = null
 export default function SettingsPage() {
   const [settings, setSettings] = useState(() => settingsService.getSettings())
   const [message, setMessage] = useState({ type: 'info', text: '' })
+  const [tokenDraft, setTokenDraft] = useState(() => settingsService.getMetadataToken())
+  const [metaConfigured, setMetaConfigured] = useState(() => settingsService.hasMetadataToken())
+  const [metaTesting, setMetaTesting] = useState(false)
+  const [metaTestResult, setMetaTestResult] = useState({ ok: false, text: '' })
 
   // 从别的页面返回时同步一次，避免开关显示滞后。
   useEffect(() => {
     setSettings(settingsService.getSettings())
+    setTokenDraft(settingsService.getMetadataToken())
+    setMetaConfigured(settingsService.hasMetadataToken())
   }, [])
 
   function applyTheme(theme) {
@@ -100,6 +113,64 @@ export default function SettingsPage() {
     }
   }
 
+  /** 保存草稿 Token；保存成功前不发任何请求。提示文案绝不回显 Token。 */
+  function handleSaveToken() {
+    try {
+      settingsService.setMetadataToken(tokenDraft)
+      const configured = settingsService.hasMetadataToken()
+      setMetaConfigured(configured)
+      if (!configured) {
+        metadataService.clearCache()
+      }
+      setMetaTestResult({ ok: false, text: '' })
+      const text = configured
+        ? 'TMDB Token 已保存到本机；详情页与日程页可使用可选的联网元数据。'
+        : 'TMDB Token 已清空，应用恢复完全离线。'
+      setMessage({ type: 'success', text })
+      announceStatus(text)
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || 'Token 保存失败，请重试。' })
+    }
+  }
+
+  /** 清除 Token 与本地元数据缓存，回到与最初完全一致的离线行为。 */
+  function handleClearToken() {
+    try {
+      settingsService.clearMetadataToken()
+      metadataService.clearCache()
+      setTokenDraft('')
+      setMetaConfigured(false)
+      setMetaTestResult({ ok: false, text: '' })
+      const text = '已清除 TMDB Token 与本地元数据缓存，应用恢复完全离线。'
+      setMessage({ type: 'success', text })
+      announceStatus(text)
+    } catch (error) {
+      setMessage({ type: 'error', text: error.message || '清除失败，请重试。' })
+    }
+  }
+
+  /** 连接测试：用输入框里的草稿 Token 调 /api/meta/search 搜《Friends》验证。 */
+  async function handleTestToken() {
+    if (metaTesting) {
+      return
+    }
+    const draft = tokenDraft.trim()
+    if (!draft) {
+      setMetaTestResult({ ok: false, text: NO_METADATA_TOKEN_HINT })
+      return
+    }
+    setMetaTesting(true)
+    try {
+      const result = await metadataService.testConnection(draft)
+      setMetaTestResult({ ok: result.ok, text: result.message })
+      announceStatus(result.message)
+    } catch (error) {
+      setMetaTestResult({ ok: false, text: error.message || '连接测试失败，请稍后重试。' })
+    } finally {
+      setMetaTesting(false)
+    }
+  }
+
   return (
     <div className="page settings-page">
       <header className="page-header">
@@ -171,6 +242,67 @@ export default function SettingsPage() {
             </button>
           </div>
         </div>
+      </section>
+
+      <section className="panel settings-panel meta-settings-panel" aria-labelledby="meta-settings-title">
+        <h2 id="meta-settings-title">元数据（可选）</h2>
+        <div className="meta-brand-row">
+          <img src="/tmdb-logo.svg" alt="TMDB" className="tmdb-logo" />
+          <span className="meta-brand-note">由 The Movie Database 提供剧集元数据</span>
+        </div>
+        <p className="setting-desc">
+          填写你自己的 TMDB Read Access Token 后，可查看 TMDB 简介 / 海报 / 评分，并从 TMDB 导入下一集播出日期。
+          {METADATA_PRIVACY_TEXT}
+        </p>
+        <p className={`meta-state-line ${metaConfigured ? 'is-on' : 'is-off'}`}>
+          {metaConfigured ? '当前：已配置（仅这台设备）' : '当前：未配置（完全离线）'}
+        </p>
+        <div className="meta-token-field">
+          <label className="field-label" htmlFor="meta-token">TMDB Read Access Token</label>
+          <input
+            id="meta-token"
+            className="text-input"
+            type="password"
+            value={tokenDraft}
+            onChange={(event) => {
+              setTokenDraft(event.target.value)
+              setMetaTestResult({ ok: false, text: '' })
+            }}
+            placeholder="粘贴你的 Read Access Token"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+        <div className="button-row meta-actions">
+          <button type="button" className="btn btn-small btn-primary" onClick={handleSaveToken}>
+            保存
+          </button>
+          <button
+            type="button"
+            className="btn btn-small"
+            onClick={handleClearToken}
+            disabled={!metaConfigured && !tokenDraft}
+          >
+            清除
+          </button>
+          <button
+            type="button"
+            className="btn btn-small btn-secondary"
+            onClick={handleTestToken}
+            disabled={metaTesting || !tokenDraft.trim()}
+          >
+            {metaTesting ? '正在测试…' : '连接测试'}
+          </button>
+          <span className="notice-hint">测试会用《Friends》向 TMDB 发一次只读请求。</span>
+        </div>
+        {metaTestResult.text ? (
+          <StatusMessage
+            variant={metaTestResult.ok ? 'success' : 'warning'}
+            description={metaTestResult.text}
+            autoDismiss={false}
+          />
+        ) : null}
+        <p className="meta-attribution"><em>{TMDB_ATTRIBUTION_TEXT}</em></p>
       </section>
 
       {message.text && message.type !== 'error' ? (

@@ -23,19 +23,24 @@ function toSearchParams(params) {
 
 /**
  * 发起 GET 请求，返回完整的 ApiResponse：{ code, data, message }。
+ * options.headers 用于可选联网特性传自带 Token（只经请求头，不进 URL、不写日志）。
  */
-export async function get(path, params = {}) {
+export async function get(path, params = {}, options = {}) {
   const query = toSearchParams(params).toString()
   const url = query ? `${path}${path.includes('?') ? '&' : '?'}${query}` : path
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
+  const extra = options && typeof options === 'object' ? options : {}
+  const extraHeaders = extra.headers && typeof extra.headers === 'object' && !Array.isArray(extra.headers)
+    ? extra.headers
+    : {}
 
   try {
     const response = await fetch(url, {
       method: 'GET',
       signal: controller.signal,
       cache: 'no-store',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', ...extraHeaders },
     })
 
     let body = null
@@ -70,8 +75,8 @@ export async function get(path, params = {}) {
 }
 
 /** 常用快捷方式：只取 data 字段。 */
-export async function getData(path, params = {}) {
-  const response = await get(path, params)
+export async function getData(path, params = {}, options = {}) {
+  const response = await get(path, params, options)
   return response.data
 }
 

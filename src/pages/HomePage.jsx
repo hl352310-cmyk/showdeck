@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import DramaCard from '../components/DramaCard.jsx'
 import ErrorNotice from '../components/ErrorNotice.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
@@ -12,17 +12,28 @@ import calendarService from '../services/calendarService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
 import settingsService from '../services/settingsService.js'
+import metadataService from '../services/metadataService.js'
 import { findEpisode } from '../utils/episodes.js'
 import { formatEpisodeLabel, formatTime } from '../utils/format.js'
 
 /** 首页：300ms 防抖搜索 +「继续观看 / 我在追」+ 加载 / 空 / 错误 / 降级提示。 */
 export default function HomePage() {
   const navigate = useNavigate()
+  const location = useLocation()
+
+  // 详情页「相关剧集」跳首页时带 ?q=，优先于 sessionStorage 里的上次搜索。
+  const passedQuery = useMemo(() => {
+    try {
+      return (new URLSearchParams(location.search).get('q') || '').trim()
+    } catch (error) {
+      return ''
+    }
+  }, [location.search])
 
   // keyed 路由切换会卸载首页：从 sessionStorage 恢复输入词、结果集与提示，避免返首页丢搜索。
   const restored = useMemo(() => readSearchState(), [])
-  const [input, setInput] = useState(() => (typeof restored.input === 'string' ? restored.input : ''))
-  const [query, setQuery] = useState(() => (typeof restored.query === 'string' ? restored.query : ''))
+  const [input, setInput] = useState(() => passedQuery || (typeof restored.input === 'string' ? restored.input : ''))
+  const [query, setQuery] = useState(() => passedQuery || (typeof restored.query === 'string' ? restored.query : ''))
   const [items, setItems] = useState(() => (Array.isArray(restored.items) ? restored.items : []))
   const [warnings, setWarnings] = useState(() => (Array.isArray(restored.warnings) ? restored.warnings : []))
   const [loading, setLoading] = useState(false)
@@ -57,6 +68,15 @@ export default function HomePage() {
     }, 300)
     return () => clearTimeout(timer)
   }, [input])
+
+  /** 带 ?q= 进来时同步输入框与查询词；下方的 query effect 复用原有搜索链路。 */
+  useEffect(() => {
+    if (!passedQuery) {
+      return
+    }
+    setInput(passedQuery)
+    setQuery((current) => (current === passedQuery ? current : passedQuery))
+  }, [passedQuery])
 
   /** 从本地重新读取追剧 / 续看数据，不触发任何网络请求。 */
   const refreshLocal = useCallback(() => {
@@ -103,7 +123,8 @@ export default function HomePage() {
         }
         return
       }
-      const results = await contentService.search(text, rules)
+      // 同步装饰：只在本地缓存里已有 TMDB 海报且该剧没有封面时补 coverUrl，不改变防抖 / 竞态逻辑。
+      const results = metadataService.decorateDramas(await contentService.search(text, rules))
       if (seq !== requestSeq.current) {
         return
       }

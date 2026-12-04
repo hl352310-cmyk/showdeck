@@ -8,7 +8,9 @@ import { announceStatus } from '../utils/announcer.js'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
-import { buildProgressKey } from '../models/schemas.js'
+import settingsService from '../services/settingsService.js'
+import metadataService from '../services/metadataService.js'
+import { buildProgressKey, TMDB_ATTRIBUTION_TEXT } from '../models/schemas.js'
 import { formatEpisodeLabel, formatTime } from '../utils/format.js'
 
 /**
@@ -46,6 +48,13 @@ export default function DetailPage() {
   const [reloadToken, setReloadToken] = useState(0)
   const [localToken, setLocalToken] = useState(0)
   const [following, setFollowing] = useState(() => progressService.isFollowing(dramaId))
+  // 可选联网元数据：未配置 Token 时下面的区块完全不渲染，页面与离线时一致。
+  const [hasMetaToken, setHasMetaToken] = useState(() => settingsService.hasMetadataToken())
+  const [metaInfo, setMetaInfo] = useState(null)
+  const [related, setRelated] = useState([])
+  const [metaLoading, setMetaLoading] = useState(false)
+  const [metaError, setMetaError] = useState('')
+  const [metaReloadToken, setMetaReloadToken] = useState(0)
 
   const seasonInitialized = useRef(false)
   const tabRefs = useRef([])
@@ -63,6 +72,7 @@ export default function DetailPage() {
     function refreshLocal() {
       setFollowing(progressService.isFollowing(dramaId))
       setLocalToken((value) => value + 1)
+      setHasMetaToken(settingsService.hasMetadataToken())
     }
     refreshLocal()
     window.addEventListener('focus', refreshLocal)
@@ -134,6 +144,59 @@ export default function DetailPage() {
       latest && seasons.some((season) => season.index === latest.season) ? latest.season : seasons[0].index
     setActiveSeason(wanted)
   }, [seasons, latest])
+
+  // 可选联网：只在配置了 Token 时拉取 TMDB 元数据与关联剧集；失败只提示，不影响剧 → 季 → 集。
+  useEffect(() => {
+    let active = true
+    if (!hasMetaToken || !drama || !drama.title) {
+      setMetaInfo(null)
+      setRelated([])
+      setMetaError('')
+      setMetaLoading(false)
+      return () => {
+        active = false
+      }
+    }
+    setMetaLoading(true)
+    setMetaError('')
+    metadataService
+      .loadForDrama(drama, { refresh: metaReloadToken > 0 })
+      .then((result) => {
+        if (!active) {
+          return
+        }
+        setMetaInfo(result && result.meta ? result.meta : null)
+        setRelated(result && Array.isArray(result.similar) ? result.similar : [])
+        if (!result || !result.meta) {
+          setMetaError(metadataService.getLastHint() || '暂时没有取到 TMDB 元数据，不影响追剧。')
+        }
+        setMetaLoading(false)
+      })
+      .catch((metaFailure) => {
+        if (!active) {
+          return
+        }
+        setMetaError(metaFailure.message || 'TMDB 元数据加载失败，不影响追剧。')
+        setMetaLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [hasMetaToken, dramaId, drama && drama.title, metaReloadToken])
+
+  /** 手动刷新 TMDB 元数据：超过 6 个月的缓存会被删除后重新拉取。 */
+  function handleRefreshMeta() {
+    setMetaReloadToken((value) => value + 1)
+  }
+
+  /** 关联剧集点击：跳首页带搜索词，复用现有搜索链路。 */
+  function handleSearchRelated(title) {
+    const text = typeof title === 'string' ? title.trim() : ''
+    if (!text) {
+      return
+    }
+    navigate(`/?q=${encodeURIComponent(text)}`)
+  }
 
   /** 追剧开关：真正走 progressService 持久化，可取消。 */
   function handleToggleFollowing() {
@@ -220,14 +283,17 @@ export default function DetailPage() {
     )
   }
 
+  // 本地已有封面时绝不覆盖；只有缺封面且配置了 Token 才用 TMDB 海报。
+  const heroCoverUrl = drama && (drama.coverUrl || (metaInfo && metaInfo.posterUrl)) || ''
+
   return (
     <div className="page detail-page">
       {backLink}
 
       <section className="detail-hero panel">
         <div className="detail-cover">
-          {drama.coverUrl ? (
-            <img src={drama.coverUrl} alt="" loading="lazy" decoding="async" />
+          {heroCoverUrl ? (
+            <img src={heroCoverUrl} alt="" loading="lazy" decoding="async" />
           ) : (
             <span aria-hidden="true">{drama.title.slice(0, 1)}</span>
           )}
@@ -275,6 +341,98 @@ export default function DetailPage() {
           {notice ? <StatusMessage variant="info" className="inline-notice" description={notice} autoDismiss /> : null}
         </div>
       </section>
+
+      {hasMetaToken && (metaLoading || metaInfo || metaError) ? (
+        <section className="panel meta-panel" aria-labelledby="meta-panel-title">
+          <div className="meta-panel-head">
+            <div className="meta-brand-row">
+              <img src="/tmdb-logo.svg" alt="TMDB" className="tmdb-logo tmdb-logo-small" />
+              <h2 id="meta-panel-title">TMDB 元数据</h2>
+            </div>
+            <button
+              type="button"
+              className="btn btn-small btn-ghost"
+              onClick={handleRefreshMeta}
+              disabled={metaLoading}
+            >
+              {metaLoading ? '加载中…' : '刷新'}
+            </button>
+          </div>
+          {metaLoading ? <p className="meta-hint">正在从 TMDB 获取简介与评分…</p> : null}
+          {!metaLoading && !metaInfo && metaError ? <p className="meta-hint">{metaError}</p> : null}
+          {!metaLoading && metaInfo ? (
+            <div className="meta-panel-body">
+              {metaInfo.posterUrl ? (
+                <img
+                  className="meta-poster"
+                  src={metaInfo.posterUrl}
+                  alt="TMDB 海报"
+                  loading="lazy"
+                  decoding="async"
+                />
+              ) : null}
+              <div className="meta-content">
+                <div className="meta-badges">
+                  <span className="meta-source-badge">来源：TMDB</span>
+                  {metaInfo.year ? <span className="meta-chip">{metaInfo.year} 年</span> : null}
+                  {Number(metaInfo.voteAverage) > 0 ? (
+                    <span className="meta-rating">★ {Number(metaInfo.voteAverage).toFixed(1)}</span>
+                  ) : null}
+                </div>
+                <p className="meta-overview">{metaInfo.overview || 'TMDB 暂无简介。'}</p>
+                {metaInfo.nextEpisode && metaInfo.nextEpisode.airDate ? (
+                  <p className="meta-next">
+                    下一集：第{metaInfo.nextEpisode.season}季第{metaInfo.nextEpisode.episode}集 · {metaInfo.nextEpisode.airDate}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {hasMetaToken && related.length > 0 ? (
+        <section className="panel related-panel" aria-labelledby="related-title">
+          <div className="related-head">
+            <h2 id="related-title">相关剧集</h2>
+            <span className="related-source">来自 TMDB</span>
+          </div>
+          <div className="related-grid">
+            {related.map((item) => (
+              <article className="related-card" key={item.tmdbId}>
+                {item.posterUrl ? (
+                  <img
+                    className="related-poster"
+                    src={item.posterUrl}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
+                ) : (
+                  <div className="related-placeholder" aria-hidden="true">
+                    {String(item.title || '剧').slice(0, 1)}
+                  </div>
+                )}
+                <div className="related-body">
+                  <strong className="related-title" title={item.title}>{item.title}</strong>
+                  <span className="related-meta">
+                    {item.year ? `${item.year} 年` : '年份未知'}
+                    {Number(item.voteAverage) > 0 ? ` · ★ ${Number(item.voteAverage).toFixed(1)}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-small btn-secondary"
+                    onClick={() => handleSearchRelated(item.title)}
+                  >
+                    搜索该剧
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+          <p className="meta-attribution"><em>{TMDB_ATTRIBUTION_TEXT}</em></p>
+        </section>
+      ) : null}
 
       {error ? (
         <ErrorNotice

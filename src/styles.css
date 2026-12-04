@@ -3249,3 +3249,225 @@ a {
     animation: none !important;
   }
 }
+
+/* ------------------------------------------------------------------ *
+ * 元数据（可选）：设置 / 详情 / 日程共用。只使用现有主题令牌，不引入魔法色。
+ * ------------------------------------------------------------------ */
+.meta-brand-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+}
+
+.tmdb-logo {
+  display: block;
+  width: 116px;
+  height: auto;
+}
+
+.tmdb-logo-small {
+  width: 96px;
+}
+
+.meta-brand-note {
+  color: var(--color-text-muted);
+  font-size: var(--font-caption);
+}
+
+.meta-state-line {
+  margin: var(--space-2) 0;
+  font-size: var(--font-note);
+}
+
+.meta-state-line.is-on {
+  color: var(--color-success);
+}
+
+.meta-state-line.is-off {
+  color: var(--color-text-muted);
+}
+
+.meta-token-field {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.meta-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+}
+
+.meta-attribution {
+  margin: var(--space-4) 0 0;
+  color: var(--color-text-subtle);
+  font-size: var(--font-micro);
+  line-height: 1.5;
+}
+
+.meta-panel,
+.calendar-import-panel,
+.related-panel {
+  margin-top: var(--space-4);
+}
+
+.meta-panel-head,
+.related-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.meta-panel-head .meta-brand-row {
+  margin: 0;
+}
+
+.meta-panel-body {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.meta-poster {
+  flex: 0 0 96px;
+  width: 96px;
+  height: 136px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  background: var(--color-surface-2);
+}
+
+.meta-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.meta-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.meta-source-badge {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--color-primary-accent);
+  font-size: var(--font-micro);
+}
+
+.meta-rating {
+  color: var(--color-warning-text);
+  font-size: var(--font-note);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-overview {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-note);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.meta-next,
+.meta-hint {
+  margin: var(--space-2) 0 0;
+  color: var(--color-text-subtle);
+  font-size: var(--font-caption);
+}
+
+.meta-hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-note);
+}
+
+.related-source {
+  color: var(--color-text-muted);
+  font-size: var(--font-caption);
+}
+
+.related-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.related-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
+.related-poster,
+.related-placeholder {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  background: var(--color-surface-3);
+}
+
+.related-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-muted);
+  font-size: var(--font-placeholder);
+}
+
+.related-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.related-title {
+  max-width: 100%;
+  font-size: var(--font-list);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.related-meta {
+  color: var(--color-text-muted);
+  font-size: var(--font-caption);
+}
+
+.calendar-import-panel .button-row {
+  margin-top: var(--space-3);
+}
+
+@media (max-width: 640px) {
+  .meta-panel-body {
+    flex-direction: column;
+  }
+
+  .meta-poster {
+    flex-basis: auto;
+    width: 80px;
+    height: 114px;
+  }
+
+  .related-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+
+  .tmdb-logo {
+    width: 104px;
+  }
+}

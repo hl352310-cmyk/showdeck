@@ -7,6 +7,8 @@ import useStaggerReady from '../utils/useStaggerReady.js'
 import calendarService, { WEEKDAY_FULL_LABELS, WEEKDAY_LABELS } from '../services/calendarService.js'
 import notificationService from '../services/notificationService.js'
 import progressService from '../services/progressService.js'
+import settingsService from '../services/settingsService.js'
+import metadataService from '../services/metadataService.js'
 
 /** 添加 / 编辑表单的初始值。 */
 const EMPTY_FORM = {
@@ -31,6 +33,10 @@ export default function CalendarPage() {
   const [noticeMessage, setNoticeMessage] = useState({ type: 'info', text: '' })
   const [requesting, setRequesting] = useState(false)
   const [following, setFollowing] = useState(() => progressService.listFollowing())
+  // 可选联网：未配 Token 时导入按钮不渲染，现有日程 CRUD 完全不变。
+  const [hasMetaToken, setHasMetaToken] = useState(() => settingsService.hasMetadataToken())
+  const [importing, setImporting] = useState(false)
+  const [importResult, setImportResult] = useState(null)
   const formRef = useRef(null)
   const titleInputRef = useRef(null)
   const editTriggerRef = useRef(null)
@@ -44,6 +50,7 @@ export default function CalendarPage() {
     }
     setFollowing(progressService.listFollowing())
     setPermission(notificationService.getPermission())
+    setHasMetaToken(settingsService.hasMetadataToken())
   }, [])
 
   useEffect(() => {
@@ -218,6 +225,30 @@ export default function CalendarPage() {
     }
   }
 
+  /**
+   * 可选联网：把「我在追」的剧在 TMDB 上的下一集播出日转成周更日程。
+   * TMDB 只给日期不给时刻，时间留空即现有「时间待定」；重复导入由服务层去重。
+   */
+  async function handleImportAiring() {
+    if (importing) {
+      return
+    }
+    setImporting(true)
+    setImportResult(null)
+    try {
+      const result = await metadataService.importAiringDates(progressService.listFollowing())
+      const details = result.warnings.length > 0 ? `：${result.warnings.slice(0, 3).join('；')}` : ''
+      const text = `已导入 ${result.added} 条，跳过 ${result.skipped} 条${details}。`
+      setImportResult({ variant: result.added > 0 ? 'success' : 'warning', text })
+      refresh()
+      announceStatus(text)
+    } catch (error) {
+      setImportResult({ variant: 'warning', text: error.message || '导入失败，请稍后重试。' })
+    } finally {
+      setImporting(false)
+    }
+  }
+
   // denied 是终态而非错误：静态指引，按钮保持禁用，不出现「请重试」。
   const permissionText = permission === 'denied'
     ? '已拒绝：请在浏览器站点设置中允许通知；日程功能不受影响。'
@@ -245,6 +276,34 @@ export default function CalendarPage() {
       <div className="disclaimer-banner" role="note">
         日程与提醒只保存在这台设备的浏览器里，不上传、不联网，也不收集任何数据。
       </div>
+
+      {hasMetaToken ? (
+        <section className="panel calendar-import-panel" aria-labelledby="calendar-import-title">
+          <div className="meta-brand-row">
+            <img src="/tmdb-logo.svg" alt="TMDB" className="tmdb-logo tmdb-logo-small" />
+            <h2 id="calendar-import-title">从 TMDB 导入播出日期</h2>
+          </div>
+          <p className="setting-desc">
+            按你配置的 Token 读取「我在追」剧集的下一集播出日，生成周更日程（时间为待定）；已导入过的剧会自动跳过。
+          </p>
+          <div className="button-row">
+            <button
+              type="button"
+              className="btn btn-small btn-secondary"
+              onClick={handleImportAiring}
+              disabled={importing || following.length === 0}
+            >
+              {importing ? '正在导入…' : '从 TMDB 导入播出日期'}
+            </button>
+            <span className="notice-hint">
+              {following.length > 0 ? `当前在追 ${following.length} 部剧` : '还没有在追的剧'}
+            </span>
+          </div>
+          {importResult ? (
+            <StatusMessage variant={importResult.variant} description={importResult.text} autoDismiss={false} />
+          ) : null}
+        </section>
+      ) : null}
 
       {blockingError ? <ErrorNotice message={blockingError} autoFocus /> : null}
 

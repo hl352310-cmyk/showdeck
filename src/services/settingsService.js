@@ -1,5 +1,5 @@
 import storage from './storage.js'
-import { createDefaultSettings, STORAGE_KEYS } from '../models/schemas.js'
+import { createDefaultMetadataSettings, createDefaultSettings, STORAGE_KEYS } from '../models/schemas.js'
 
 /**
  * 应用设置服务：只读写本地 drama_hub:settings。
@@ -8,6 +8,15 @@ import { createDefaultSettings, STORAGE_KEYS } from '../models/schemas.js'
 
 // 存储完全不可用时（隐私模式等）只在本会话记住引导已完成，避免反复弹窗；刷新后仍会回到默认行为
 let sessionOnboardingDone = false
+
+/** 补齐 metadata 字段：老数据没有它时返回空 Token，适配升级安装。 */
+function normalizeMetadata(raw) {
+  const defaults = createDefaultMetadataSettings()
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaults
+  }
+  return { token: typeof raw.token === 'string' ? raw.token : defaults.token }
+}
 
 /** 用默认值补齐缺字段，并纠正类型，避免脏数据把页面带崩。 */
 function normalize(raw) {
@@ -25,6 +34,7 @@ function normalize(raw) {
         ? raw.onboardingCompleted
         : defaults.onboardingCompleted,
     theme: raw.theme === 'light' || raw.theme === 'dark' ? raw.theme : defaults.theme,
+    metadata: normalizeMetadata(raw.metadata),
   }
 }
 
@@ -97,11 +107,42 @@ export function completeOnboarding() {
   return updateSettings({ onboardingCompleted: true })
 }
 
+/** 可选联网：读取用户自带的 TMDB Token；没有时返回空字符串。 */
+export function getMetadataToken() {
+  return getSettings().metadata.token || ''
+}
+
+/** 是否已配置 Token；未配置时所有联网功能都应安静降级。 */
+export function hasMetadataToken() {
+  return getMetadataToken().trim().length > 0
+}
+
+/**
+ * 保存 / 更新 Token（只写 drama_hub:settings.metadata.token）。
+ * 仅做长度校验，不打印、不回显，写盘失败仍抛中文错误由页面提示。
+ */
+export function setMetadataToken(token) {
+  const value = typeof token === 'string' ? token.trim() : ''
+  if (value.length > 512) {
+    throw new Error('Token 长度异常，请检查后重新填写。')
+  }
+  return updateSettings({ metadata: { token: value } })
+}
+
+/** 清除 Token，应用恢复完全离线。 */
+export function clearMetadataToken() {
+  return setMetadataToken('')
+}
+
 const settingsService = {
   getSettings,
   updateSettings,
   isRememberProgress,
   shouldShowOnboarding,
   completeOnboarding,
+  getMetadataToken,
+  hasMetadataToken,
+  setMetadataToken,
+  clearMetadataToken,
 }
 export default settingsService
