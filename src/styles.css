@@ -1999,6 +1999,350 @@ a {
   }
 }
 
+/* 更新日历与提醒 ---------------------------------------------------- */
+.notice-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.notice-head h2 {
+  margin-bottom: 6px;
+}
+
+.notice-head .setting-desc {
+  margin: 0;
+}
+
+.notice-status {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.notice-status.is-on {
+  color: var(--color-success);
+  background: var(--color-success-soft);
+}
+
+.notice-status.is-off {
+  color: var(--color-text-muted);
+  background: var(--color-surface-2);
+}
+
+.notice-state {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.notice-state.is-on {
+  color: var(--color-success);
+}
+
+.notice-state.is-off {
+  color: var(--color-text-muted);
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.notice-hint,
+.import-hint {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.import-hint {
+  margin: 8px 0 0;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.form-field-wide {
+  grid-column: 1 / -1;
+}
+
+.form-field .field-label {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.text-input,
+.select-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  color: var(--color-text);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  outline: none;
+  transition: border-color var(--transition), box-shadow var(--transition), background var(--transition);
+}
+
+.text-input::placeholder {
+  color: var(--color-text-muted);
+  opacity: 0.75;
+}
+
+.text-input:hover,
+.select-input:hover {
+  border-color: var(--color-primary);
+}
+
+.text-input:focus,
+.select-input:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-soft);
+}
+
+.text-input:focus-visible,
+.select-input:focus-visible,
+.weekly-card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.calendar-list-panel .home-section-header,
+.rules-share-panel .home-section-header {
+  margin-bottom: 14px;
+}
+
+.calendar-days {
+  display: grid;
+  gap: 12px;
+}
+
+.calendar-day {
+  overflow: hidden;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  animation: page-in 200ms ease-out;
+}
+
+.calendar-day-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--color-surface-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.calendar-day-label {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.calendar-day-label.is-today {
+  color: var(--color-primary-dark);
+}
+
+.calendar-day-date {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.calendar-day-count {
+  margin-left: auto;
+  padding: 2px 8px;
+  color: var(--color-primary-dark);
+  background: var(--color-primary-soft);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.calendar-entry-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--color-border);
+  transition: background var(--transition);
+}
+
+.calendar-entry:last-child {
+  border-bottom: none;
+}
+
+.calendar-entry:hover {
+  background: var(--color-primary-soft);
+}
+
+.calendar-entry-time {
+  flex: 0 0 64px;
+  color: var(--color-primary-dark);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar-entry-time.is-allday {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.calendar-entry-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.calendar-entry-title {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.calendar-entry-meta {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.calendar-entry-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+/* 首页「本周更新」轻量卡片 */
+.weekly-card {
+  display: block;
+  width: 100%;
+  padding: 14px 16px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  text-align: left;
+  transition: transform var(--transition), border-color var(--transition), box-shadow var(--transition);
+}
+
+.weekly-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-hover);
+}
+
+.weekly-card:active {
+  transform: translateY(0) scale(0.995);
+}
+
+.weekly-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.weekly-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.weekly-day {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  color: var(--color-primary-dark);
+  background: var(--color-primary-soft);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.weekly-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weekly-time {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.weekly-more {
+  display: block;
+  margin-top: 10px;
+  padding-top: 10px;
+  color: var(--color-primary);
+  border-top: 1px solid var(--color-border);
+  font-size: 12px;
+}
+
+/* 规则导出 / 文件导入 */
+.file-input-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.share-notice {
+  margin-bottom: 14px;
+}
+
+.manual-copy {
+  margin-bottom: 14px;
+}
+
+.manual-copy-input {
+  min-height: 120px;
+}
+
+@media (max-width: 640px) {
+  .notice-head {
+    flex-direction: column;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .calendar-entry {
+    flex-wrap: wrap;
+  }
+
+  .calendar-entry-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

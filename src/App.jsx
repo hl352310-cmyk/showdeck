@@ -2,7 +2,9 @@ import React, { Component, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import OnboardingGuide from './components/OnboardingGuide.jsx'
 import { listTemplates } from './services/builtinTemplateService.js'
+import notificationService from './services/notificationService.js'
 import HomePage from './pages/HomePage.jsx'
+import CalendarPage from './pages/CalendarPage.jsx'
 import DetailPage from './pages/DetailPage.jsx'
 import PlayerPage from './pages/PlayerPage.jsx'
 import RulesPage from './pages/RulesPage.jsx'
@@ -57,9 +59,10 @@ class AppErrorBoundary extends Component {
   }
 }
 
-// 详情页与播放页从搜索结果进入，底部只放三个主入口。
+// 详情页与播放页从搜索结果进入，底部放四个主入口。
 const NAV_ITEMS = [
   { to: '/', label: '首页', end: true },
+  { to: '/calendar', label: '日程', end: false },
   { to: '/rules', label: '规则', end: false },
   { to: '/settings', label: '设置', end: false },
 ]
@@ -92,6 +95,15 @@ export default function App() {
     }
   }, [])
 
+  // 应用打开时检查当天更新：只在已授权的情况下发本地通知，绝不主动申请权限。
+  useEffect(() => {
+    try {
+      notificationService.notifyOnAppOpen()
+    } catch (error) {
+      console.warn('本地更新提醒跳过：', error)
+    }
+  }, [])
+
   return (
     <AppErrorBoundary routeKey={location.pathname}>
       <div className="app-shell">
@@ -106,6 +118,7 @@ export default function App() {
         <main className="app-main">
           <Routes location={location}>
             <Route path="/" element={<HomePage />} />
+            <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/rules" element={<RulesPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/detail/:id" element={<DetailPage />} />

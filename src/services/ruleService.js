@@ -126,6 +126,51 @@ export function importFromJson(text) {
 }
 
 /**
+ * 导入单条或多条规则（数组来自「导出全部」文件）。
+ * 每条都复用 importFromJson 的 normalize + 校验 + 中文错误；
+ * 批量导入前检查 5 条上限，中途失败会恢复到导入前的规则，不留半截数据。
+ */
+export function importAnyFromJson(text) {
+  if (typeof text !== 'string' || text.trim() === '') {
+    throw new Error('请先粘贴规则 JSON 内容，或选择 .json 文件。')
+  }
+
+  let raw
+  try {
+    raw = JSON.parse(text)
+  } catch (error) {
+    throw new Error('JSON 格式不正确，请检查括号、逗号和引号后重试。')
+  }
+
+  if (!Array.isArray(raw)) {
+    return [importFromJson(text)]
+  }
+  if (raw.length === 0) {
+    throw new Error('文件里没有规则，请选择包含规则的文件。')
+  }
+
+  const existing = readRules()
+  if (existing.length + raw.length > MAX_RULES) {
+    throw new Error(
+      `最多只能保存 ${MAX_RULES} 条规则，当前已有 ${existing.length} 条，` +
+        `本次要导入 ${raw.length} 条，请先删除不需要的规则。`,
+    )
+  }
+
+  const imported = []
+  try {
+    for (const item of raw) {
+      imported.push(importFromJson(JSON.stringify(item)))
+    }
+  } catch (error) {
+    // 尽量恢复原状；存储本身不可用时，页面会收到中文错误且不会误以为导入成功
+    writeRules(existing)
+    throw new Error(`批量导入失败：${error.message || '请检查文件内容。'} 已恢复到导入前的规则。`)
+  }
+  return imported
+}
+
+/**
  * 把补丁合并到已有规则：顶层字段逐项覆盖，三组选择器按字段粒度合并。
  * 这样「只改 siteUrl」或「只改某个选择器」都不会丢掉其它字段。
  */
@@ -240,6 +285,7 @@ export function remove(id) {
 
 const ruleService = {
   importFromJson,
+  importAnyFromJson,
   updateRule,
   update,
   updateFromJson,

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import DramaCard from '../components/DramaCard.jsx'
 import ErrorNotice from '../components/ErrorNotice.jsx'
 import contentService from '../services/contentService.js'
+import calendarService from '../services/calendarService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
 import settingsService from '../services/settingsService.js'
@@ -22,6 +23,7 @@ export default function HomePage() {
   const [localNotice, setLocalNotice] = useState('')
   const [following, setFollowing] = useState(() => progressService.listFollowing())
   const [recent, setRecent] = useState(() => progressService.listRecent(12))
+  const [weeklyUpdates, setWeeklyUpdates] = useState(() => calendarService.getUpcoming(7).slice(0, 2))
   const [rememberProgress, setRememberProgress] = useState(() => settingsService.isRememberProgress())
 
   const requestSeq = useRef(0)
@@ -39,6 +41,7 @@ export default function HomePage() {
   const refreshLocal = useCallback(() => {
     setFollowing(progressService.listFollowing())
     setRecent(progressService.listRecent(12))
+    setWeeklyUpdates(calendarService.getUpcoming(7).slice(0, 2))
     setRememberProgress(settingsService.isRememberProgress())
   }, [])
 
@@ -281,6 +284,32 @@ export default function HomePage() {
               <p>看一集之后，这里会帮你记住看到哪里，随时一键续看。</p>
             </div>
           )}
+        </section>
+      ) : null}
+
+      {showLibrary && weeklyUpdates.length > 0 ? (
+        <section className="home-section weekly-section">
+          <div className="home-section-header">
+            <h2>本周更新</h2>
+            <span className="section-hint">未来 7 天 · 本机日程</span>
+          </div>
+          <button
+            type="button"
+            className="weekly-card"
+            onClick={() => navigate('/calendar')}
+            aria-label="查看完整更新日程"
+          >
+            <span className="weekly-rows">
+              {weeklyUpdates.map((item) => (
+                <span className="weekly-row" key={item.id}>
+                  <span className="weekly-day">{item.dayLabel}</span>
+                  <span className="weekly-title" title={item.title}>{item.title}</span>
+                  <span className="weekly-time">{item.timeLabel}</span>
+                </span>
+              ))}
+            </span>
+            <span className="weekly-more">查看完整日程 →</span>
+          </button>
         </section>
       ) : null}
 

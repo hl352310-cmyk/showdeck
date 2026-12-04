@@ -12,6 +12,8 @@ export const STORAGE_KEYS = {
   HISTORY: `${STORAGE_PREFIX}history`,
   FOLLOWING: `${STORAGE_PREFIX}following`,
   SETTINGS: `${STORAGE_PREFIX}settings`,
+  CALENDAR: `${STORAGE_PREFIX}calendar`,
+  NOTIFICATION: `${STORAGE_PREFIX}notification`,
 }
 
 // 最多 5 条规则，搜索并发上限也是 5（系统设计第 8 节第 10 条）
@@ -28,6 +30,10 @@ export const BUILTIN_RULES_DISCLAIMER_TEXT =
 // 内置模板启用后写入普通规则的来源标识，同时体现在规则名称后缀上
 export const BUILTIN_RULE_SOURCE = 'builtin'
 export const BUILTIN_RULE_NAME_SUFFIX = '（内置）'
+
+// 规则导出 / 分享处的统一合规提示，与免责声明口径保持一致
+export const RULE_SHARE_DISCLAIMER_TEXT =
+  '规则仅含解析配置，不含内容；请仅分享你有权使用的规则，遵守目标站点条款。'
 
 /** 返回 ISO 8601 格式的时间字符串。 */
 export function nowIso() {
@@ -138,6 +144,20 @@ export function createDefaultHistory() {
   }
 }
 
+/** 一条追剧日程：weekday 为 1–7（周一到周日），time 为本地 HH:mm 或空（时间待定）。 */
+export function createDefaultCalendarEntry() {
+  return {
+    id: '',
+    dramaId: '',
+    title: '',
+    weekday: 1,
+    time: '',
+    note: '',
+    createdAt: '',
+    updatedAt: '',
+  }
+}
+
 export function createDefaultSettings() {
   return {
     rememberProgress: true,
@@ -229,5 +249,31 @@ export function validateRule(rule) {
     return { ok: false, msg: '缺少 play.videoSrc（播放地址选择器）。' }
   }
 
+  return { ok: true, msg: '校验通过' }
+}
+
+/**
+ * 校验一条追剧日程，返回 { ok, msg }。
+ * 剧名必填；星期必须是 1–7；时间可留空，填写时须为 24 小时制 HH:mm；备注限 200 字。
+ */
+export function validateCalendarEntry(entry) {
+  if (!isPlainObject(entry)) {
+    return { ok: false, msg: '日程内容必须是一个对象。' }
+  }
+  if (!isNonEmptyString(entry.title) || entry.title.trim().length > 80) {
+    return { ok: false, msg: '请填写剧名，且不超过 80 个字符。' }
+  }
+  const weekday = Number(entry.weekday)
+  if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) {
+    return { ok: false, msg: '请选择星期（周一到周日）。' }
+  }
+  const time = typeof entry.time === 'string' ? entry.time.trim() : ''
+  if (time !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    return { ok: false, msg: '更新时间请按 24 小时制填写，如 20:00。' }
+  }
+  const note = typeof entry.note === 'string' ? entry.note.trim() : ''
+  if (note.length > 200) {
+    return { ok: false, msg: '备注最多 200 个字符。' }
+  }
   return { ok: true, msg: '校验通过' }
 }

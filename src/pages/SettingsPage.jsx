@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { NavLink } from 'react-router-dom'
 import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT } from '../models/schemas.js'
 import settingsService from '../services/settingsService.js'
 
@@ -80,6 +81,21 @@ export default function SettingsPage() {
         <p className={`setting-state ${settings.rememberProgress ? 'is-on' : 'is-off'}`}>
           {settings.rememberProgress ? '当前：已开启' : '当前：已关闭（不会保存或续看）'}
         </p>
+      </section>
+
+      <section className="panel settings-panel">
+        <h2>更新提醒</h2>
+        <div className="setting-row">
+          <div className="setting-text">
+            <div className="setting-title">本周更新与本地通知</div>
+            <p className="setting-desc">
+              在「日程」页记录周更时间并开启提醒。通知需要你主动授权，只在应用打开时提示当天更新，不联网、不后台运行。
+            </p>
+          </div>
+          <NavLink to="/calendar" className="btn btn-small btn-secondary">
+            前往日程
+          </NavLink>
+        </div>
       </section>
 
       <section className="panel settings-panel">

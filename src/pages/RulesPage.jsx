@@ -1,23 +1,35 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import TemplatePreview from '../components/TemplatePreview.jsx'
 import sampleRule from '../data/sampleRule.json'
-import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT, MAX_RULES } from '../models/schemas.js'
+import {
+  BUILTIN_RULES_DISCLAIMER_TEXT,
+  DISCLAIMER_TEXT,
+  MAX_RULES,
+  RULE_SHARE_DISCLAIMER_TEXT,
+} from '../models/schemas.js'
 import { enableTemplate, isBuiltinRule, listTemplates } from '../services/builtinTemplateService.js'
 import ruleService from '../services/ruleService.js'
+import ruleShareService from '../services/ruleShareService.js'
 
 // 把示例规则格式化成方便阅读、也方便修改的文本
 const SAMPLE_TEXT = JSON.stringify(sampleRule, null, 2)
 
+/** 规则管理：导入（粘贴 / 文件）、编辑、启停、导出文件、复制 JSON、删除。 */
 export default function RulesPage() {
   const [rules, setRules] = useState([])
   const [inputText, setInputText] = useState('')
   const [message, setMessage] = useState({ type: 'info', text: '' })
+  const [shareMessage, setShareMessage] = useState({ type: 'info', text: '' })
   const [templates, setTemplates] = useState([])
   const [templateError, setTemplateError] = useState('')
   const [preview, setPreview] = useState(null)
   const [editingId, setEditingId] = useState('')
   const [editText, setEditText] = useState('')
   const [editError, setEditError] = useState('')
+  const [manualCopyText, setManualCopyText] = useState('')
+  const [fileBusy, setFileBusy] = useState(false)
+  const fileInputRef = useRef(null)
+  const manualCopyRef = useRef(null)
 
   /** 从本地重新读取规则列表，保证界面和存储一致。 */
   function refreshRules() {
@@ -47,12 +59,18 @@ export default function RulesPage() {
     refreshTemplates()
   }, [])
 
-  /** 导入一段 JSON；失败时只显示中文提示，绝不写入本地。 */
+  /** 导入一段 JSON（单条或多条）；失败时只显示中文提示，绝不写入本地。 */
   function importText(text) {
     try {
-      const rule = ruleService.importFromJson(text)
+      const imported = ruleService.importAnyFromJson(text)
       refreshRules()
-      setMessage({ type: 'success', text: `已导入 1 条规则：${rule.name}` })
+      setMessage({
+        type: 'success',
+        text:
+          imported.length === 1
+            ? `已导入 1 条规则：${imported[0].name}`
+            : `已导入 ${imported.length} 条规则（文件导入）。`,
+      })
       return true
     } catch (error) {
       setMessage({ type: 'error', text: error.message || '导入失败，请检查规则内容。' })
@@ -68,6 +86,75 @@ export default function RulesPage() {
   function handleLoadSample() {
     setInputText(SAMPLE_TEXT)
     importText(SAMPLE_TEXT)
+  }
+
+  /** 选择 .json 文件导入：复用同一套校验与中文错误，同一文件可重复选择。 */
+  async function handleFileChange(event) {
+    const file = event.target.files && event.target.files[0]
+    if (!file) {
+      return
+    }
+    setFileBusy(true)
+    try {
+      const text = await ruleShareService.readFileText(file)
+      const ok = importText(text)
+      if (ok) {
+        setShareMessage({ type: 'success', text: `已从文件「${file.name}」导入规则。` })
+      } else {
+        setShareMessage({ type: 'error', text: `文件「${file.name}」导入失败，请查看下方提示。` })
+      }
+    } catch (error) {
+      setShareMessage({ type: 'error', text: error.message || '文件读取失败，请重试。' })
+    } finally {
+      setFileBusy(false)
+      event.target.value = ''
+    }
+  }
+
+  /** 导出单条规则：只含解析配置，文件名清洗后不含非法字符。 */
+  function handleExport(rule) {
+    try {
+      const { filename, json } = ruleShareService.buildExport(rule)
+      ruleShareService.downloadJsonFile(filename, json)
+      setShareMessage({ type: 'success', text: `已导出「${rule.name}」：${filename}` })
+    } catch (error) {
+      setShareMessage({ type: 'error', text: error.message || '导出失败，请重试。' })
+    }
+  }
+
+  /** 导出全部规则为一个 JSON 数组文件，可再整包导入。 */
+  function handleExportAll() {
+    if (rules.length === 0) {
+      setShareMessage({ type: 'error', text: '当前没有可导出的规则，请先导入或启用一条规则。' })
+      return
+    }
+    try {
+      const { filename, json } = ruleShareService.buildExportAll(rules)
+      ruleShareService.downloadJsonFile(filename, json)
+      setShareMessage({ type: 'success', text: `已导出全部 ${rules.length} 条规则：${filename}` })
+    } catch (error) {
+      setShareMessage({ type: 'error', text: error.message || '导出失败，请重试。' })
+    }
+  }
+
+  /** 复制单条规则 JSON；剪贴板不可用时展示可手动选中的文本框。 */
+  async function handleCopy(rule) {
+    let json = ''
+    try {
+      json = ruleShareService.toExportJson(rule)
+      await ruleShareService.copyText(json)
+      setManualCopyText('')
+      setShareMessage({ type: 'success', text: `已复制「${rule.name}」的规则 JSON，可直接粘贴分享。` })
+    } catch (error) {
+      setManualCopyText(json)
+      setShareMessage({ type: 'error', text: error.message || '复制失败，请在下方文本框中手动复制。' })
+      window.setTimeout(() => {
+        if (manualCopyRef.current) {
+          manualCopyRef.current.focus()
+          manualCopyRef.current.select()
+        }
+      }, 0)
+    }
   }
 
   /** 启用内置模板：复制成一条普通用户规则，之后可在下方列表编辑/停用/删除。 */
@@ -215,7 +302,7 @@ export default function RulesPage() {
       <section className="panel">
         <h2>导入规则</h2>
         <label className="field-label" htmlFor="rule-json">
-          粘贴规则 JSON
+          粘贴规则 JSON（单条或导出的规则数组）
         </label>
         <textarea
           id="rule-json"
@@ -232,7 +319,25 @@ export default function RulesPage() {
           <button type="button" className="btn btn-secondary" onClick={handleLoadSample}>
             载入示例规则
           </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => fileInputRef.current && fileInputRef.current.click()}
+            disabled={fileBusy}
+          >
+            {fileBusy ? '正在读取文件…' : '选择文件导入'}
+          </button>
+          <input
+            ref={fileInputRef}
+            className="file-input-hidden"
+            type="file"
+            accept=".json,application/json"
+            onChange={handleFileChange}
+            tabIndex={-1}
+            aria-label="选择规则 JSON 文件"
+          />
         </div>
+        <p className="import-hint">支持单条规则或「导出全部」生成的 JSON 数组；导入前会逐条校验。</p>
         {message.text ? (
           <p
             className={`message message-${message.type}`}
@@ -243,8 +348,48 @@ export default function RulesPage() {
         ) : null}
       </section>
 
-      <section className="panel">
-        <h2>已导入的规则（{rules.length}）</h2>
+      <section className="panel rules-share-panel">
+        <div className="home-section-header">
+          <h2>已导入的规则（{rules.length}）</h2>
+          <button
+            type="button"
+            className="btn btn-small btn-secondary"
+            onClick={handleExportAll}
+            disabled={rules.length === 0}
+          >
+            导出全部
+          </button>
+        </div>
+
+        <div className="disclaimer-banner share-notice" role="note">
+          {RULE_SHARE_DISCLAIMER_TEXT}
+        </div>
+
+        {shareMessage.text ? (
+          <p
+            className={`message message-${shareMessage.type}`}
+            role={shareMessage.type === 'error' ? 'alert' : 'status'}
+          >
+            {shareMessage.text}
+          </p>
+        ) : null}
+
+        {manualCopyText ? (
+          <div className="manual-copy">
+            <label className="field-label" htmlFor="manual-copy-text">
+              自动复制不可用，请手动选中下方内容并复制
+            </label>
+            <textarea
+              id="manual-copy-text"
+              ref={manualCopyRef}
+              className="rule-input manual-copy-input"
+              value={manualCopyText}
+              readOnly
+              onFocus={(event) => event.target.select()}
+            />
+          </div>
+        ) : null}
+
         {rules.length === 0 ? (
           <div className="empty-state">
             <p>还没有规则。</p>
@@ -314,6 +459,12 @@ export default function RulesPage() {
                         onClick={() => handleToggle(rule.id)}
                       >
                         {rule.enabled ? '停用' : '启用'}
+                      </button>
+                      <button type="button" className="btn btn-small" onClick={() => handleCopy(rule)}>
+                        复制 JSON
+                      </button>
+                      <button type="button" className="btn btn-small" onClick={() => handleExport(rule)}>
+                        导出
                       </button>
                       <button
                         type="button"

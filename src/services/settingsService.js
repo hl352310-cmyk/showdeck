@@ -38,6 +38,7 @@ function hasLocalData() {
     STORAGE_KEYS.PROGRESS,
     STORAGE_KEYS.HISTORY,
     STORAGE_KEYS.FOLLOWING,
+    STORAGE_KEYS.CALENDAR,
   ]
   return keys.some((key) => {
     const value = storage.get(key, null)
