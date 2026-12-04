@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import TemplatePreview from '../components/TemplatePreview.jsx'
 import sampleRule from '../data/sampleRule.json'
-import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT } from '../models/schemas.js'
+import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT, MAX_RULES } from '../models/schemas.js'
 import { enableTemplate, isBuiltinRule, listTemplates } from '../services/builtinTemplateService.js'
 import ruleService from '../services/ruleService.js'
 
@@ -137,6 +137,9 @@ export default function RulesPage() {
     }
   }
 
+  // 启用内置模板与自定义规则共用 5 条上限；满额时提前禁用，避免无效点击
+  const rulesFull = rules.length >= MAX_RULES
+
   return (
     <div className="page rules-page">
       <header className="page-header">
@@ -192,6 +195,8 @@ export default function RulesPage() {
                     type="button"
                     className="btn btn-small btn-secondary"
                     onClick={() => handleEnableTemplate(template)}
+                    disabled={rulesFull}
+                    title={rulesFull ? `规则已满（${rules.length}/${MAX_RULES}），请先删除不需要的规则` : undefined}
                   >
                     启用
                   </button>
@@ -203,6 +208,7 @@ export default function RulesPage() {
 
         <p className="builtin-hint">
           提示：模板不含真实站点，启用后请在下方列表填入你有权限访问的站点地址。
+          启用后计入规则上限（当前 {rules.length}/{MAX_RULES}）；满额时请先删除不需要的规则。
         </p>
       </section>
 
@@ -228,7 +234,10 @@ export default function RulesPage() {
           </button>
         </div>
         {message.text ? (
-          <p className={`message message-${message.type}`} role="status">
+          <p
+            className={`message message-${message.type}`}
+            role={message.type === 'error' ? 'alert' : 'status'}
+          >
             {message.text}
           </p>
         ) : null}

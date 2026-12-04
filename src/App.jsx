@@ -70,7 +70,7 @@ export default function App() {
   // 首次启动引导：只对没有任何本地数据的大白用户展示一次。
   // 模板读取是同步的静态数据，量很小，不会阻塞首屏交互。
   const [showOnboarding, setShowOnboarding] = useState(() => settingsService.shouldShowOnboarding())
-  const [guideTemplates] = useState(() => listTemplates().templates)
+  const [guideState] = useState(() => listTemplates())
 
   // 深色是默认主题；页面加载与本地设置变化时都同步到根节点。
   useEffect(() => {
@@ -139,7 +139,11 @@ export default function App() {
       </div>
 
       {showOnboarding ? (
-        <OnboardingGuide templates={guideTemplates} onDone={() => setShowOnboarding(false)} />
+        <OnboardingGuide
+          templates={guideState.templates}
+          templateError={guideState.error}
+          onDone={() => setShowOnboarding(false)}
+        />
       ) : null}
     </AppErrorBoundary>
   )

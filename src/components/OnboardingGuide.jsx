@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react'
-import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT } from '../models/schemas.js'
+import React, { useMemo, useRef, useState } from 'react'
+import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT, MAX_RULES } from '../models/schemas.js'
 import { enableTemplate } from '../services/builtinTemplateService.js'
+import ruleService from '../services/ruleService.js'
 import settingsService from '../services/settingsService.js'
 import TemplatePreview from './TemplatePreview.jsx'
 
@@ -8,12 +9,14 @@ import TemplatePreview from './TemplatePreview.jsx'
  * 首次启动引导：先知情、再选择。
  * 默认全部不勾选；不勾选也能进入应用。只有用户主动勾选才复制模板为普通规则。
  */
-export default function OnboardingGuide({ templates = [], onDone = () => {} }) {
+export default function OnboardingGuide({ templates = [], templateError = '', onDone = () => {} }) {
   const [selectedIds, setSelectedIds] = useState([])
   const [preview, setPreview] = useState(null)
   const [showFullDisclaimer, setShowFullDisclaimer] = useState(false)
   const [message, setMessage] = useState({ type: 'info', text: '' })
   const [importFailed, setImportFailed] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
 
   const selectedTemplates = useMemo(
     () => templates.filter((template) => selectedIds.includes(template.id)),
@@ -32,13 +35,33 @@ export default function OnboardingGuide({ templates = [], onDone = () => {} }) {
    * 任何导入失败都只显示中文提示，不阻塞进入应用，也不静默重试造成重复导入。
    */
   function handleEnter() {
+    // ref 同步拦截连点，避免同一批模板被并发导入两次
+    if (submittingRef.current) {
+      return
+    }
+    submittingRef.current = true
+    setSubmitting(true)
+
     const errors = []
-    for (const template of selectedTemplates) {
-      try {
-        enableTemplate(template)
-      } catch (error) {
-        errors.push(`「${template.name}」启用失败：${error.message || '请稍后重试。'}`)
+    try {
+      const existingCount = ruleService.list().length
+      if (selectedTemplates.length + existingCount > MAX_RULES) {
+        // 先算容量，避免「前几条成功、最后一条失败」的半截导入
+        errors.push(
+          `最多只能保存 ${MAX_RULES} 条规则，当前已有 ${existingCount} 条，本次没有导入任何模板。` +
+            '请先进入应用删除不需要的规则，再到「规则」页启用。',
+        )
+      } else {
+        for (const template of selectedTemplates) {
+          try {
+            enableTemplate(template)
+          } catch (error) {
+            errors.push(`「${template.name}」启用失败：${error.message || '请稍后重试。'}`)
+          }
+        }
       }
+    } catch (error) {
+      errors.push(`读取现有规则失败：${error.message || '请稍后重试。'}`)
     }
 
     try {
@@ -47,6 +70,9 @@ export default function OnboardingGuide({ templates = [], onDone = () => {} }) {
       // 存储不可用时只记本地日志，仍然允许用户进入应用
       console.warn('首次引导标记保存失败：', error)
     }
+
+    submittingRef.current = false
+    setSubmitting(false)
 
     if (errors.length > 0) {
       setImportFailed(true)
@@ -65,6 +91,7 @@ export default function OnboardingGuide({ templates = [], onDone = () => {} }) {
         className="onboarding-card"
         role="dialog"
         aria-modal="true"
+        aria-hidden={preview ? 'true' : undefined}
         aria-labelledby="onboarding-title"
       >
         <header className="onboarding-header">
@@ -81,6 +108,12 @@ export default function OnboardingGuide({ templates = [], onDone = () => {} }) {
           选择要添加的模板（可不选，稍后在「规则」页添加）。默认全部不勾选；只有你主动勾选并点击
           「进入应用」，才会把模板复制成一条可编辑的普通规则。
         </p>
+
+        {templateError ? (
+          <p className="message message-error" role="alert">
+            {templateError}
+          </p>
+        ) : null}
 
         {templates.length === 0 ? (
           <div className="empty-state empty-compact">
@@ -145,11 +178,21 @@ export default function OnboardingGuide({ templates = [], onDone = () => {} }) {
           </span>
           <div className="onboarding-actions">
             {importFailed ? (
-              <button type="button" className="btn btn-secondary" onClick={onDone}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={onDone}
+                disabled={submitting}
+              >
                 直接进入应用
               </button>
             ) : (
-              <button type="button" className="btn btn-primary" onClick={handleEnter}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleEnter}
+                disabled={submitting}
+              >
                 进入应用 →
               </button>
             )}

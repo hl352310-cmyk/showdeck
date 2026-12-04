@@ -37,7 +37,7 @@ sequenceDiagram
         FT-->>SRV: HTML
         SRV->>PS: parseSearch(html, rule)
         PS-->>SRV: Drama[]（含年份/地区/版本）
-        SRV-->>AC: {code:0, data:Drama[], message:"ok"}
+        SRV-->>AC: {code:0, data:Drama[], message:"正常"}
         AC-->>CS: ApiResponse
     end
     CS-->>HP: 合并后的 Drama[]
@@ -57,7 +57,7 @@ sequenceDiagram
     FT-->>SRV: HTML
     SRV->>PS: parseDetail(html, rule)
     PS-->>SRV: Season[] + Episode[]
-    SRV-->>AC: {code:0, data:Season[], message:"ok"}
+    SRV-->>AC: {code:0, data:Season[], message:"正常"}
     AC-->>CS: ApiResponse
     CS-->>DP: Drama(含 seasons)
     DP-->>U: 季 Tab + 分集列表 +「我在追」按钮
@@ -74,7 +74,7 @@ sequenceDiagram
     FT-->>SRV: HTML
     SRV->>PS: parsePlay(html, rule)
     PS-->>SRV: 视频直链 playUrl
-    SRV-->>AC: {code:0, data:playUrl, message:"ok"}
+    SRV-->>AC: {code:0, data:playUrl, message:"正常"}
     AC-->>CS: ApiResponse
     CS-->>PL: playUrl
     PL->>PL: video 播放，定时器记录 positionSeconds

@@ -310,7 +310,7 @@ classDiagram
 | Parser | `parseSearch / parseDetail / parsePlay(html, rule)` | cheerio 解析 |
 | Fetcher | `get(url): Promise<string>` | 抓取 HTML（UA、10s 超时、失败重试一次） |
 
-**统一响应格式**：`{ "code": 0, "data": ..., "message": "ok" }`；`code !== 0` 表示失败，`message` 必须是**中文**提示。
+**统一响应格式**：`{ "code": 0, "data": ..., "message": "正常" }`；`code !== 0` 表示失败，`message` 必须是**中文**提示。
 
 ---
 
@@ -457,7 +457,7 @@ sequenceDiagram
 
 - **涉及文件**：`package.json`、`index.html`、`vite.config.js`、`src/main.jsx`、`src/App.jsx`、`src/styles.css`、`server/index.js`、`README.md`
 - **依赖任务**：无
-- **做法要点**：装依赖；配 `concurrently` 让 `npm run dev` 同时起 Vite(5173) 和 Express(3000)；Vite 把 `/api` 代理到 3000；Express 先只实现 `/api/health` 返回 `{code:0,data:"ok",message:"ok"}`；前端先放 5 个空页面占位 + 底部导航。
+- **做法要点**：装依赖；配 `concurrently` 让 `npm run dev` 同时起 Vite(5173) 和 Express(3000)；Vite 把 `/api` 代理到 3000；Express 先只实现 `/api/health` 返回 `{code:0,data:"ok",message:"正常"}`；前端先放 5 个空页面占位 + 底部导航。
 - **验收标准（可演示）**：`npm install && npm run dev` 后浏览器打开 `http://localhost:5173` 看到带底部导航的空壳首页；访问 `/api/health` 返回 JSON。✅
 - **预估难度**：低
 

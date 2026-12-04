@@ -30,7 +30,7 @@ npm run dev
 启动后：
 
 - 浏览器打开 <http://localhost:5173> 使用应用；
-- 访问 <http://localhost:5173/api/health> 应看到 `{"code":0,"data":"ok","message":"ok"}`，说明本地后端正常。
+- 访问 <http://localhost:5173/api/health> 应看到 `{"code":0,"data":"ok","message":"正常"}`，说明本地后端正常。
 
 `npm run dev` 会同时启动 Vite 前端（5173）和 Express 后端（3000），前端把 `/api` 请求自动转发给后端，因此不会出现浏览器跨域问题。按 `Ctrl + C` 可同时关闭两个进程。
 

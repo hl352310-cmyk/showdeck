@@ -27,9 +27,9 @@ class RouteError extends Error {
   }
 }
 
-/** 成功响应。 */
+/** 成功响应：统一 { code, data, message }，message 一律中文。 */
 function ok(res, data) {
-  res.json({ code: 0, data, message: 'ok' })
+  res.json({ code: 0, data, message: '正常' })
 }
 
 /** 把不同类型的错误统一成中文响应，详细堆栈只留在本地控制台。 */

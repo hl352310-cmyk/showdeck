@@ -3,8 +3,11 @@ import { createDefaultSettings, STORAGE_KEYS } from '../models/schemas.js'
 
 /**
  * 应用设置服务：只读写本地 drama_hub:settings。
- * 目前提供「记住播放进度」开关（T3 验收需要）和主题切换。
+ * 目前提供「记住播放进度」开关（T3 验收需要）、主题切换与首次引导标记。
  */
+
+// 存储完全不可用时（隐私模式等）只在本会话记住引导已完成，避免反复弹窗；刷新后仍会回到默认行为
+let sessionOnboardingDone = false
 
 /** 用默认值补齐缺字段，并纠正类型，避免脏数据把页面带崩。 */
 function normalize(raw) {
@@ -76,6 +79,9 @@ export function isRememberProgress() {
  * 新用户（没有任何本地数据）展示一次；老用户或已完成引导的用户不再打扰。
  */
 export function shouldShowOnboarding() {
+  if (sessionOnboardingDone) {
+    return false
+  }
   const raw = storage.get(STORAGE_KEYS.SETTINGS, null)
   if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
     // 已有设置文件说明是升级安装的老用户，或已经走过引导，不强制重看
@@ -84,8 +90,9 @@ export function shouldShowOnboarding() {
   return !hasLocalData()
 }
 
-/** 标记首次启动引导已完成；写盘失败只记本地日志，不阻塞进入应用。 */
+/** 标记首次启动引导已完成；写盘失败抛中文错误，但本会话内不再重复引导。 */
 export function completeOnboarding() {
+  sessionOnboardingDone = true
   return updateSettings({ onboardingCompleted: true })
 }
 
