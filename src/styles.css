@@ -2586,7 +2586,12 @@ a {
 :root.theme-transitioning .text-input,
 :root.theme-transitioning .select-input,
 :root.theme-transitioning .rule-input,
-:root.theme-transitioning .player-controls {
+:root.theme-transitioning .player-controls,
+:root.theme-transitioning .player-popover,
+:root.theme-transitioning .player-subtitle-trigger,
+:root.theme-transitioning .player-external-trigger,
+:root.theme-transitioning .player-external-more,
+:root.theme-transitioning .player-track-option {
   transition: background-color var(--theme-fade) ease,
               border-color var(--theme-fade) ease,
               color var(--theme-fade) ease,
@@ -2822,6 +2827,208 @@ a {
 
   .player-time {
     font-size: 11px;
+  }
+}
+
+/* ---------- P1 第二批：字幕轨 / 外部播放器 ---------- */
+.player-extras {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+}
+
+.player-extra-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.player-subtitle,
+.player-external {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.player-subtitle-trigger,
+.player-external-trigger,
+.player-external-more {
+  white-space: nowrap;
+}
+
+.player-subtitle-icon {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-xs);
+  font-size: var(--font-micro);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.player-popover {
+  position: absolute;
+  z-index: 20;
+  /* 控制栏靠近页面底部，浮层向上展开，避免被视口或底栏裁切 */
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+  width: min(340px, calc(100vw - 48px));
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-hover);
+}
+
+.player-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.player-popover-head strong {
+  color: var(--color-text);
+  font-size: var(--font-note);
+}
+
+.player-track-list {
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-divider);
+}
+
+.player-track-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text);
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--color-divider);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  font-size: var(--font-note);
+  text-align: left;
+  transition: background-color var(--duration-quick) var(--ease-standard), color var(--duration-quick) var(--ease-standard);
+}
+
+.player-track-option:hover {
+  background: var(--color-surface-2);
+}
+
+.player-track-option.is-active {
+  color: var(--color-primary-accent);
+  background: var(--color-primary-soft);
+}
+
+.player-track-meta {
+  flex: 0 0 auto;
+  color: var(--color-text-subtle);
+  font-size: var(--font-caption);
+}
+
+.player-add-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.player-add-form .text-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  font-size: var(--font-note);
+}
+
+.player-add-form .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.player-add-error {
+  margin: var(--space-1) 0 0;
+  color: var(--color-danger);
+  font-size: var(--font-caption);
+}
+
+.player-manage-list {
+  max-height: 110px;
+  overflow-y: auto;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-divider);
+}
+
+.player-manage-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.player-manage-url {
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--font-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-popover-hint {
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-subtle);
+  font-size: var(--font-caption);
+  line-height: 1.5;
+}
+
+.player-external-menu {
+  width: min(280px, calc(100vw - 48px));
+}
+
+.player-extra-hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-caption);
+}
+
+.player-subtitle-trigger:focus-visible,
+.player-external-trigger:focus-visible,
+.player-external-more:focus-visible,
+.player-track-option:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .player-extras {
+    gap: var(--space-2);
+  }
+
+  /* 小屏改为行内展开，避免浮层被裁切 */
+  .player-popover {
+    position: static;
+    width: 100%;
+  }
+
+  .player-track-meta {
+    font-size: var(--font-micro);
   }
 }
 

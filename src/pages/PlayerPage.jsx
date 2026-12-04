@@ -2,10 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import ErrorNotice from '../components/ErrorNotice.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
+import SubtitleControls from '../components/SubtitleControls.jsx'
+import ExternalPlayerControls from '../components/ExternalPlayerControls.jsx'
 import { announceStatus } from '../utils/announcer.js'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
+import subtitleService from '../services/subtitleService.js'
+import { validateMediaUrl } from '../utils/mediaUrl.js'
 import { buildProgressKey } from '../models/schemas.js'
 import { flattenEpisodes } from '../utils/episodes.js'
 import { formatTime } from '../utils/format.js'
@@ -108,6 +112,22 @@ export default function PlayerPage() {
   const [speedIndex, setSpeedIndex] = useState(1)
   const [pipAvailable, setPipAvailable] = useState(false)
   const [controlsHidden, setControlsHidden] = useState(false)
+
+  // P1 第二批：字幕轨。只保存轨道 URL，不保存任何字幕内容。
+  const [manualSubtitleUrls, setManualSubtitleUrls] = useState(() => subtitleService.listManualUrls())
+  const [selectedSubtitleUrl, setSelectedSubtitleUrl] = useState('')
+  const subtitleErrorNotifiedRef = useRef('')
+
+  /** 规则 / 详情里的字幕字段 + 用户手动地址，合并成统一轨道列表。 */
+  const subtitleInfo = useMemo(
+    () => subtitleService.normalizeSubtitleTracks(currentEpisode, manualSubtitleUrls),
+    [currentEpisode, manualSubtitleUrls],
+  )
+  const subtitleTracks = subtitleInfo.tracks
+  const subtitleSignature = subtitleTracks.map((track) => track.url).join('|')
+  const selectedTrack = subtitleTracks.find((track) => track.url === selectedSubtitleUrl) || null
+  const currentSubtitleLabel = selectedTrack ? selectedTrack.label : '关闭'
+  const selectedSubtitleForExternal = selectedTrack && validateMediaUrl(selectedTrack.url).ok ? selectedTrack.url : ''
 
   /** 保存当前集进度：只在暂停 / 切集 / 离开 / 播完时调用。 */
   function persistCurrent() {
@@ -237,6 +257,53 @@ export default function PlayerPage() {
     setPipAvailable(Boolean(playUrl && document.pictureInPictureEnabled))
   }, [playUrl])
 
+  /**
+   * 原生 track 的 mode 默认是 disabled；React 里 src 变化靠 key 重挂载，
+   * 挂载后再把选中的那条设为 showing，其余保持 disabled。
+   */
+  function applyTrackModes() {
+    const video = videoRef.current
+    if (!video || !video.textTracks) {
+      return
+    }
+    for (let index = 0; index < video.textTracks.length; index += 1) {
+      const nativeTrack = video.textTracks[index]
+      const matched = subtitleTracks[index] && subtitleTracks[index].url === selectedSubtitleUrl
+      const wanted = matched ? 'showing' : 'disabled'
+      if (nativeTrack.mode !== wanted) {
+        try {
+          nativeTrack.mode = wanted
+        } catch (modeError) {
+          // 资源未就绪时个别浏览器会拒绝设置，loadedmetadata 时会再试一次
+        }
+      }
+    }
+  }
+
+  /** 切集或轨道列表变化时读取该集选择；URL 失效则回退「关闭」并给中文提示。 */
+  useEffect(() => {
+    const savedUrl = subtitleService.getSelection(dramaId, seasonNumber, episodeNumber)
+    const exists = savedUrl ? subtitleTracks.some((track) => track.url === savedUrl) : false
+    const parts = []
+    if (savedUrl && !exists) {
+      parts.push('上次选择的字幕已不可用，已切换为关闭。')
+    }
+    if (subtitleInfo.rejected > 0) {
+      parts.push(`已忽略 ${subtitleInfo.rejected} 条不安全的字幕地址。`)
+    }
+    setSelectedSubtitleUrl(exists ? savedUrl : '')
+    if (parts.length > 0) {
+      const text = parts.join('')
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
+    }
+  }, [progressKey, subtitleSignature])
+
+  /** src / 选中项变化后重新同步原生 textTracks。 */
+  useEffect(() => {
+    applyTrackModes()
+  }, [selectedSubtitleUrl, subtitleSignature, playUrl])
+
   // P1：播放中且指针静止后淡出控件；暂停 / 结束 / 错误永远显示；reduce 下不隐藏
   useEffect(() => {
     if (REDUCE_MOTION || !playing || error || !playUrl) {
@@ -276,6 +343,8 @@ export default function PlayerPage() {
     const total = Number(video.duration) || 0
     durationRef.current = total
     setDuration(total)
+    // 部分浏览器在 metadata 阶段才填充 textTracks，这里再同步一次字幕模式
+    applyTrackModes()
     const saved = savedProgressRef.current
     if (saved && Number(saved.positionSeconds) > 0 && Number(saved.positionSeconds) < total - 5) {
       try {
@@ -463,6 +532,67 @@ export default function PlayerPage() {
     }
   }
 
+  /** 字幕轨选择：URL 落到 localStorage，原生 mode 同步交给 applyTrackModes。 */
+  function handleSelectSubtitle(url) {
+    const track = subtitleTracks.find((item) => item.url === url) || null
+    const saved = subtitleService.saveSelection(dramaId, seasonNumber, episodeNumber, url)
+    setSelectedSubtitleUrl(url)
+    const text = !saved
+      ? '字幕选择保存失败，本次播放仍会生效。'
+      : track ? `已切换到字幕：${track.label}。` : '已关闭字幕。'
+    setNotice({ text, fromStart: false })
+    announceStatus(text)
+  }
+
+  /** 手动添加字幕地址：服务层负责安全校验、去重与 20 条上限。 */
+  function handleAddSubtitleUrl(url) {
+    const result = subtitleService.addManualUrl(url)
+    if (!result.ok) {
+      announceStatus(result.message)
+      return result
+    }
+    setManualSubtitleUrls(subtitleService.listManualUrls())
+    setSelectedSubtitleUrl(result.url)
+    subtitleService.saveSelection(dramaId, seasonNumber, episodeNumber, result.url)
+    const text = '已添加字幕地址，正在尝试加载。'
+    setNotice({ text, fromStart: false })
+    announceStatus(text)
+    return result
+  }
+
+  /** 删除手动地址；如果正在用它，则同时回退为关闭。 */
+  function handleRemoveSubtitleUrl(url) {
+    const result = subtitleService.removeManualUrl(url)
+    if (!result.ok) {
+      announceStatus(result.message)
+      return
+    }
+    setManualSubtitleUrls(subtitleService.listManualUrls())
+    if (selectedSubtitleUrl === url) {
+      setSelectedSubtitleUrl('')
+      subtitleService.saveSelection(dramaId, seasonNumber, episodeNumber, '')
+    }
+    setNotice({ text: result.message, fromStart: false })
+    announceStatus(result.message)
+  }
+
+  /** 跨域或地址失效时给一次中文提示，不打断播放。 */
+  function handleSubtitleError() {
+    if (subtitleErrorNotifiedRef.current === subtitleSignature) {
+      return
+    }
+    subtitleErrorNotifiedRef.current = subtitleSignature
+    const text = '字幕加载失败，可能是字幕地址不允许跨域访问或已失效。'
+    setNotice({ text, fromStart: false })
+    announceStatus(text)
+  }
+
+  /** 外部播放器的中文结果提示。 */
+  function handleExternalMessage(text) {
+    setNotice({ text, fromStart: false })
+    announceStatus(text)
+  }
+
   /** 全局快捷键：焦点在输入控件时完全让位，不劫持打字。 */
   useEffect(() => {
     function handleKeyDown(event) {
@@ -510,6 +640,12 @@ export default function PlayerPage() {
   // P1 浮层进度条只接受 0–1 无单位比值，scaleX 不接受百分比
   const ratio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0
   const controlsDisabled = !playUrl || Boolean(error)
+  // 外部播放器只接受已解析、已通过安全校验的 http(s) 直链
+  const playUrlSafe = validateMediaUrl(playUrl).ok
+  const externalDisabled = controlsDisabled || !playUrlSafe
+  const externalDisabledReason = controlsDisabled
+    ? '当前没有可用的播放地址，无法在外部播放器打开。'
+    : '当前播放地址不符合安全要求，已禁止在外部播放器打开。'
   const errorLink = errorKind === 'rule'
     ? { to: '/rules', label: '前往规则页' }
     : {
@@ -565,7 +701,19 @@ export default function PlayerPage() {
                 setError('视频加载失败，请返回详情换一集，或检查播放地址是否可访问。')
                 setErrorKind('video')
               }}
-            />
+            >
+              {subtitleTracks.map((track, index) => (
+                <track
+                  key={`${track.url}::${index}`}
+                  kind="subtitles"
+                  src={track.url}
+                  srcLang={track.lang || 'zh'}
+                  label={track.label}
+                  default={track.url === selectedSubtitleUrl}
+                  onError={handleSubtitleError}
+                />
+              ))}
+            </video>
           ) : (
             <div className="player-placeholder" role="status">
               {loading ? (
@@ -683,6 +831,24 @@ export default function PlayerPage() {
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z" /></svg>
               )}
             </button>
+          </div>
+          <div className="player-extras">
+            <SubtitleControls
+              tracks={subtitleTracks}
+              selectedUrl={selectedSubtitleUrl}
+              currentLabel={currentSubtitleLabel}
+              manualUrls={manualSubtitleUrls}
+              onSelect={handleSelectSubtitle}
+              onAdd={handleAddSubtitleUrl}
+              onRemove={handleRemoveSubtitleUrl}
+            />
+            <ExternalPlayerControls
+              videoUrl={playUrl}
+              subtitleUrl={selectedSubtitleForExternal}
+              disabled={externalDisabled}
+              disabledReason={externalDisabledReason}
+              onMessage={handleExternalMessage}
+            />
           </div>
           <div className="player-nav">
             <button type="button" className="btn btn-secondary" onClick={() => switchEpisode(-1)} disabled={!canPrev}>
