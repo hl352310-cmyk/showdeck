@@ -30,6 +30,20 @@ export default function RulesPage() {
     const state = location.state
     return state && typeof state.editorMessage === 'string' ? state.editorMessage : ''
   })
+  // 从「规则仓库」页跳转过来时，聚焦对应的输入框，键盘用户可以立即继续操作。
+  const [focusTarget] = useState(() => {
+    const state = location.state
+    if (!state || typeof state !== 'object') {
+      return ''
+    }
+    if (state.focusRepoUrl) {
+      return 'repo-url'
+    }
+    if (state.focusRuleJson) {
+      return 'rule-json'
+    }
+    return ''
+  })
   const [rules, setRules] = useState([])
   const [inputText, setInputText] = useState('')
   const [message, setMessage] = useState({ type: 'info', text: '' })
@@ -133,6 +147,21 @@ export default function RulesPage() {
     refreshTemplates()
     refreshRepos()
   }, [])
+
+  /** 从「规则仓库」页进入时，把焦点与视口交给指定的输入框。 */
+  useEffect(() => {
+    if (!focusTarget) {
+      return
+    }
+    const node = document.getElementById(focusTarget)
+    if (!node || typeof node.focus !== 'function') {
+      return
+    }
+    if (typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'center' })
+    }
+    node.focus({ preventScroll: true })
+  }, [focusTarget])
 
   /** 进入编辑态后把焦点放进文本框，键盘用户可以立即修改。 */
   useEffect(() => {
@@ -531,9 +560,14 @@ export default function RulesPage() {
           <h1>规则管理</h1>
           <p className="page-subtitle">规则由你自带，应用不内置任何站点或片源。</p>
         </div>
-        <Link className="btn btn-small btn-secondary rules-editor-entry" to="/rules/editor">
-          新建规则（可视化）
-        </Link>
+        <div className="rules-header-actions">
+          <Link className="btn btn-small btn-secondary rules-editor-entry" to="/rules/market">
+            规则仓库
+          </Link>
+          <Link className="btn btn-small btn-secondary rules-editor-entry" to="/rules/editor">
+            新建规则（可视化）
+          </Link>
+        </div>
       </header>
 
       <div className="disclaimer-banner" role="note">
@@ -608,6 +642,7 @@ export default function RulesPage() {
       <section className="panel repo-panel" aria-labelledby="repo-panel-title">
         <div className="home-section-header">
           <h2 id="repo-panel-title">规则仓库</h2>
+          <Link className="market-entry-link" to="/rules/market">进入仓库浏览 →</Link>
           <span className="section-hint">由你自行订阅 · 默认不启用任何规则</span>
         </div>
 
@@ -821,6 +856,7 @@ export default function RulesPage() {
       <section className="panel rules-share-panel">
         <div className="home-section-header">
           <h2>已导入的规则（{rules.length}）</h2>
+          <Link className="market-entry-link" to="/rules/market">规则仓库 →</Link>
           <button
             type="button"
             className="btn btn-small btn-secondary"

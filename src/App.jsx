@@ -10,6 +10,7 @@ import CalendarPage from './pages/CalendarPage.jsx'
 import DetailPage from './pages/DetailPage.jsx'
 import PlayerPage from './pages/PlayerPage.jsx'
 import RuleEditorPage from './pages/RuleEditorPage.jsx'
+import RuleMarketPage from './pages/RuleMarketPage.jsx'
 import RulesPage from './pages/RulesPage.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
 import settingsService from './services/settingsService.js'
@@ -141,6 +142,7 @@ export default function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/rules" element={<RulesPage />} />
+            <Route path="/rules/market" element={<RuleMarketPage />} />
             <Route path="/rules/editor" element={<RuleEditorPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/detail/:id" element={<DetailPage />} />

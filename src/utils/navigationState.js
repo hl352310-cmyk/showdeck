@@ -86,6 +86,9 @@ export function pageLabel(pathname) {
   if (pathname.startsWith('/calendar')) {
     return '日程页'
   }
+  if (pathname === '/rules/market') {
+    return '规则仓库页'
+  }
   if (pathname.startsWith('/rules')) {
     return '规则页'
   }
