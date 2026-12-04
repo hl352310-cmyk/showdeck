@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import ConfirmButton from '../components/ConfirmButton.jsx'
 import ErrorNotice from '../components/ErrorNotice.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
@@ -23,6 +24,12 @@ const SAMPLE_TEXT = JSON.stringify(sampleRule, null, 2)
 
 /** 规则管理：导入（粘贴 / 文件）、编辑、启停、导出文件、复制 JSON、删除。 */
 export default function RulesPage() {
+  const location = useLocation()
+  // 从可视化编辑器保存后跳回时，显示一次中文结果提示；刷新页面不会残留。
+  const [editorMessage] = useState(() => {
+    const state = location.state
+    return state && typeof state.editorMessage === 'string' ? state.editorMessage : ''
+  })
   const [rules, setRules] = useState([])
   const [inputText, setInputText] = useState('')
   const [message, setMessage] = useState({ type: 'info', text: '' })
@@ -519,14 +526,23 @@ export default function RulesPage() {
 
   return (
     <div className="page rules-page">
-      <header className="page-header">
-        <h1>规则管理</h1>
-        <p className="page-subtitle">规则由你自带，应用不内置任何站点或片源。</p>
+      <header className="page-header rules-page-header">
+        <div>
+          <h1>规则管理</h1>
+          <p className="page-subtitle">规则由你自带，应用不内置任何站点或片源。</p>
+        </div>
+        <Link className="btn btn-small btn-secondary rules-editor-entry" to="/rules/editor">
+          新建规则（可视化）
+        </Link>
       </header>
 
       <div className="disclaimer-banner" role="note">
         {DISCLAIMER_TEXT}
       </div>
+
+      {editorMessage ? (
+        <StatusMessage variant="success" description={editorMessage} autoDismiss />
+      ) : null}
 
       {/* 校验失败时焦点必须留在编辑文本框，故此处不自动抢焦点 */}
       {blockingError ? <ErrorNotice message={blockingError} /> : null}
