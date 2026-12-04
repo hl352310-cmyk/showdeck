@@ -11,8 +11,10 @@ import {
   buildMarketItems,
   countMarketStates,
   filterMarketItems,
+  findLocalMatch,
   normalizeSite,
   originText,
+  pickMatchingRule,
   toText,
 } from '../utils/ruleMarket.js'
 import useStaggerReady from '../utils/useStaggerReady.js'
@@ -186,20 +188,31 @@ export default function RuleMarketPage() {
   async function updateItem(item) {
     const parsed = await repoService.fetchManifest(item.repoUrl)
     const expectedSite = normalizeSite(item.siteUrl)
-    const fresh = parsed.rules.find((rule) => normalizeSite(rule.siteUrl) === expectedSite)
+    const candidates = parsed.rules.filter((rule) => normalizeSite(rule.siteUrl) === expectedSite)
+    const fresh = candidates.length === 0
+      ? null
+      : pickMatchingRule({ id: item.id, name: item.name }, candidates)
     if (!fresh) {
-      throw new Error('仓库里已经没有这条规则，可能已被移除，请刷新后重试。')
+      throw new Error(candidates.length === 0
+        ? '仓库里已经没有这条规则，可能已被移除，请刷新后重试。'
+        : '无法确认仓库里要更新的是哪一条规则，请刷新后重试。')
     }
     const check = ruleService.validate(fresh)
     if (!check.ok) {
       throw new Error(`新版本未通过校验：${check.msg}`)
     }
-    const local = ruleService.list().find((rule) => (
-      rule.source === `repo:${item.repoUrl}` && normalizeSite(rule.siteUrl) === expectedSite
-    ))
-    if (!local) {
-      throw new Error('本地规则已不存在，请重新安装后再更新。')
+    // 同源同站可能有多条规则：复用市场的匹配逻辑，按 id / 名称唯一定位，
+    // 避免把 A 卡片的新版本写到 B 卡片对应的本地规则上。
+    const localMatch = findLocalMatch({
+      id: item.id,
+      name: item.name,
+      version: item.version,
+      siteUrl: item.siteUrl,
+    }, item.repoUrl, ruleService.list())
+    if (!localMatch) {
+      throw new Error('无法唯一定位本地规则，请刷新仓库或重新安装后再更新。')
     }
+    const local = localMatch.localRule
     ruleService.updateRule(local.id, {
       ...fresh,
       enabled: local.enabled,

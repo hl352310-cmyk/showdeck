@@ -1,5 +1,6 @@
-import React, { memo, useState } from 'react'
+import React, { memo, useEffect, useState } from 'react'
 import { formatEpisodeLabel, formatPercent } from '../utils/format.js'
+import { buildDramaCardLabel } from '../utils/accessibility.js'
 
 /**
  * 剧集卡片：封面 + 标题 + 年份/地区/版本消歧信息。
@@ -8,6 +9,11 @@ import { formatEpisodeLabel, formatPercent } from '../utils/format.js'
  */
 function DramaCard({ drama, onClick, progress = null }) {
   const [coverFailed, setCoverFailed] = useState(false)
+  // 切换剧集后重置封面失败态，避免上一张封面的占位残留到新剧集。
+  useEffect(() => {
+    setCoverFailed(false)
+  }, [drama.id, drama.coverUrl])
+
   const meta = [
     drama.year ? `${drama.year} 年` : '',
     drama.region || '',
@@ -26,7 +32,7 @@ function DramaCard({ drama, onClick, progress = null }) {
   }
 
   return (
-    <button type="button" className="drama-card" onClick={handleClick} aria-label={`查看《${drama.title}》详情`}>
+    <button type="button" className="drama-card" onClick={handleClick} aria-label={buildDramaCardLabel(drama, progress)}>
       <div className={`drama-card-cover${showProgressBar ? ' has-progress' : ''}`}>
         {drama.coverUrl && !coverFailed ? (
           <img

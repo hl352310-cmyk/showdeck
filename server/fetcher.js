@@ -66,7 +66,7 @@ export function isFixtureTarget(rawUrl) {
  * 把已经通过安全校验的解析结果固定到本次连接上，防止 DNS 重绑定：
  * 校验时解析出公网 IP，真正连接时若域名被改成内网 IP，仍只连之前校验过的地址。
  */
-function createPinnedAgents(addresses) {
+export function createPinnedAgents(addresses) {
   const candidates = Array.isArray(addresses) ? addresses.filter((item) => net.isIP(item) !== 0) : []
   if (candidates.length === 0) {
     return {}
@@ -101,14 +101,18 @@ function isPrivateIpv4(address) {
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
     return true
   }
-  const [a, b] = parts
+  const [a, b, c] = parts
   if (a === 0 || a === 10 || a === 127) return true
   if (a === 169 && b === 254) return true
   if (a === 172 && b >= 16 && b <= 31) return true
   if (a === 192 && b === 168) return true
   if (a === 100 && b >= 64 && b <= 127) return true
   if (a === 198 && (b === 18 || b === 19)) return true
-  if (a === 192 && b === 0) return true
+  if (a === 192 && b === 0) return true // 含 RFC 5737 文档示例段 192.0.2.0/24
+  // RFC 5737 文档示例网段与遗留保留段仅供示例使用，不作为合法公网目标，防止被当成可访问站点。
+  if (a === 192 && b === 88 && c === 99) return true // 192.88.99.0/24
+  if (a === 198 && b === 51 && c === 100) return true // 198.51.100.0/24（可按需扩大到 198.51.0.0/16）
+  if (a === 203 && b === 0 && c === 113) return true // 203.0.113.0/24
   if (a >= 224) return true
   return false
 }
@@ -156,7 +160,7 @@ async function assertPublicHostname(hostname) {
  * 校验目标 URL 并返回 { url, addresses }。
  * 只允许 http(s)，禁止账号密码、内网 IP、回环地址；规则仓库额外拒绝所有 IP 字面量。
  */
-async function resolvePublicTarget(rawUrl, options = {}) {
+export async function resolvePublicTarget(rawUrl, options = {}) {
   if (typeof rawUrl !== 'string' || rawUrl.trim() === '') {
     throw new FetchError('目标地址为空，请检查规则里的站点地址。', 'invalid-url')
   }
@@ -319,16 +323,20 @@ export async function get(url, options = {}) {
   let lastError = null
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      let current = (await validatePublicHttpUrl(url)).toString()
+      // 先解析并校验目标，拿到公网 IP 列表，连接时固定这些地址以防 DNS 重绑定。
+      let resolved = await resolvePublicTarget(url)
       for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-        const result = await requestOnce(current, timeoutMs)
+        const result = await requestOnce(resolved.url.toString(), timeoutMs, {
+          addresses: resolved.addresses,
+        })
         if (!result.redirect) {
           return result.html
         }
         if (hop === MAX_REDIRECTS) {
           throw new FetchError('页面跳转次数过多，请检查规则地址。', 'too-many-redirects')
         }
-        current = (await validatePublicHttpUrl(result.redirect)).toString()
+        // 每一跳重定向都重新解析、校验并固定公网 IP，杜绝被跳转到内网。
+        resolved = await resolvePublicTarget(result.redirect)
       }
     } catch (error) {
       lastError = error

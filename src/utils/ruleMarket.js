@@ -4,7 +4,8 @@
  * 约束：
  * - 不发起任何网络请求，不修改任何数据；
  * - 安装状态严格按照「source === 'repo:' + 仓库地址」+ siteUrl 匹配本地规则，
- *   绝不按名称匹配；版本只用字符串是否相等判断，不引入 semver；
+ *   名称只在同一仓库来源的候选内消歧，绝不单独作为跨来源安装依据；
+ *   版本只用字符串是否相等判断，不引入 semver；
  * - 只产出界面白名单字段，绝不向界面传递选择器原文。
  */
 
@@ -62,10 +63,59 @@ export function countSelectorGroups(selectors) {
 }
 
 /**
+ * 在一组已按来源/站点过滤的候选中唯一定位一条规则。
+ *
+ * 优先级：id 精确命中 → trim 后的 name 恰好命中一条 → 候选仅一条且名称不冲突（兼容旧行为）。
+ * id 非空但未命中时继续走名称消歧（版本升级会改变仓库规则 id）；仍无法唯一定位返回 null。
+ * 纯函数：不读取数据、不修改参数、不发起请求；名称只在这批候选内消歧，不用于跨来源匹配。
+ *
+ * @param {object} target 待匹配的规则，可只含 id / name
+ * @param {Array<object>} candidates 已过滤的候选规则
+ * @returns {object | null} 命中的候选规则，无法唯一定位时为 null
+ */
+export function pickMatchingRule(target, candidates) {
+  if (!target || typeof target !== 'object' || !Array.isArray(candidates)) {
+    return null
+  }
+  const safeCandidates = candidates.filter((item) => (
+    item && typeof item === 'object' && !Array.isArray(item)
+  ))
+  if (safeCandidates.length === 0) {
+    return null
+  }
+
+  const targetId = toText(target.id)
+  // 同一版本下仓库规则 id 与本地规则 id 相同，优先精确命中，避免同名误指。
+  const exactId = targetId
+    ? safeCandidates.find((item) => toText(item.id) === targetId)
+    : null
+  if (exactId) {
+    return exactId
+  }
+
+  // 版本升级后 id 变化：仅用同名候选消歧，且必须恰好命中一条。
+  const targetName = toText(target.name)
+  const sameName = targetName
+    ? safeCandidates.filter((item) => toText(item.name) === targetName)
+    : []
+  if (sameName.length === 1) {
+    return sameName[0]
+  }
+  if (safeCandidates.length === 1) {
+    const candidateName = toText(safeCandidates[0].name)
+    // 两侧都有名称却不同 = 另一条规则，宁可不指。
+    if (!targetName || !candidateName || targetName === candidateName) {
+      return safeCandidates[0]
+    }
+  }
+  return null
+}
+
+/**
  * 找到与仓库规则对应的本地规则。
  *
- * 判定条件只有两个：来源是这条仓库地址，且站点地址一致。
- * 同站点存在多个版本时优先取版本字符串相等的，否则取第一个作为「可更新」目标。
+ * 候选先按「来源是这条仓库地址 + 站点地址一致」过滤，再交给 pickMatchingRule 消歧；
+ * 同源同站存在多条且无法消歧时返回 null，宁可显示未安装也不误指到本地规则。
  *
  * @param {object} rule 仓库规则
  * @param {string} repoUrl 仓库 index.json 地址
@@ -82,16 +132,16 @@ export function findLocalMatch(rule, repoUrl, localRules) {
   const candidates = localRules.filter((item) => (
     item &&
     typeof item === 'object' &&
+    !Array.isArray(item) &&
     item.source === expectedSource &&
     normalizeSite(item.siteUrl) === site
   ))
-  if (candidates.length === 0) {
+  const version = toText(rule && rule.version)
+  const picked = pickMatchingRule(rule, candidates)
+  if (!picked) {
     return null
   }
-  const version = toText(rule.version)
-  const exactVersion = candidates.find((item) => toText(item.version) === version)
-  const matched = exactVersion || candidates[0]
-  return { localRule: matched, versionMatches: toText(matched.version) === version }
+  return { localRule: picked, versionMatches: toText(picked.version) === version }
 }
 
 /** 从服务层生成的中文跳过说明里安全提取规则名与原因，供「校验失败」卡片展示。 */

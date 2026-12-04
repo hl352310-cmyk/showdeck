@@ -182,7 +182,36 @@ drama_hub/
 
 ---
 
-## 五、常见问题（FAQ）
+## 五、测试与验证
+
+本项目使用 Node.js 自带的 `node:test` 编写自测，**零新增依赖**：装好项目原有依赖后即可直接运行，不需要额外测试框架，也不需要浏览器环境。
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm test` | 运行 `tests/` 下全部用例（当前 **123** 个），输出通过 / 失败数量 |
+| `npm run build` | 用 Vite 打包前端到 `dist/`，验证前端代码可正常构建 |
+
+`tests/` 下各测试文件的用途：
+
+| 测试文件 | 覆盖内容 |
+| --- | --- |
+| `episodes.test.js` | 剧集查找与多季扁平化（`findEpisode` / `flattenEpisodes`） |
+| `format.test.js` | 时间、季集标签与百分比格式化边界 |
+| `mediaUrl.test.js` | 播放地址协议与 SSRF 防护边界 |
+| `parser.test.js` | 搜索页 / 详情页 / 播放页解析与相对地址补全 |
+| `parserReadValue.test.js` | `readValue` 的 text 回退、属性表达式、非法选择器与 data 开关分支 |
+| `ruleMarket.test.js` | 规则仓库站点归一化、筛选与状态统计 |
+| `qaRuleMarketIndependent.test.js` | 规则仓库卡片状态分流与更新动作的独立回归 |
+| `ruleShareService.test.js` | 规则导出文件名清洗与 JSON 导出 |
+| `fetcher.test.js` | 抓取层 DNS 固定、SSRF 地址边界与中文解码（离线） |
+| `accessibility.test.js` | 剧集卡片读屏名称的字段顺序与脏数据容错 |
+| `announcer.test.js` | 无障碍播报器在后台标签页与连续播报下的行为 |
+
+**测试完全离线**：全部用例只使用本地字符串、假数据和已安装的 cheerio，不访问任何站点、不发起网络请求、不采集任何数据，也不写入临时文件；抓取层测试临时设置的运行环境会在结束时恢复。
+
+---
+
+## 六、常见问题（FAQ）
 
 **Q：打开页面提示「无法连接本地服务」？**
 A：说明后端没起来。确认已运行 `npm run dev`，并且 <http://localhost:5173/api/health> 能返回 JSON。单独调试后端可用 `npm run dev:api`。
@@ -210,6 +239,6 @@ A：应用有全局中文错误兜底，会显示「页面暂时无法显示」�
 
 ---
 
-## 六、许可证
+## 七、许可证
 
 本项目采用 **MIT** 许可，详见根目录的 `LICENSE` 文件。规则文件本身是用户自行编写的技术选择器，分享时请自行确认不侵犯第三方权利。

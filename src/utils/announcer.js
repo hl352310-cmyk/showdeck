@@ -14,6 +14,30 @@ const REGION_IDS = {
   assertive: 'app-live-assertive',
 }
 
+/** 每个区域独立的写入序号；回调执行时只有序号仍是最新才允许写入。 */
+const writeTokens = {
+  polite: 0,
+  assertive: 0,
+}
+
+/**
+ * 安排延迟写入：前台且有 rAF 时跟随渲染帧；后台标签页或无 rAF 时用 0ms 定时器兜底，
+ * 避免后台标签页 rAF 暂停导致播报永久丢失。
+ * @param {Function} callback 实际写入文本的回调
+ * @returns {void}
+ */
+function scheduleWrite(callback) {
+  const doc = typeof document === 'undefined' ? null : document
+  const win = typeof window === 'undefined' ? null : window
+  const hidden = Boolean(doc && doc.visibilityState === 'hidden')
+  const canUseRaf = Boolean(win && !hidden && typeof win.requestAnimationFrame === 'function')
+  if (canUseRaf) {
+    win.requestAnimationFrame(callback)
+  } else {
+    setTimeout(callback, 0)
+  }
+}
+
 /**
  * 向指定 live region 写入文本。
  * @param {'polite'|'assertive'} region 区域名
@@ -24,6 +48,10 @@ function writeRegion(region, text) {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     return
   }
+  // 每次播报都递增序号，过期回调据此自动失效，防止旧文案覆盖新文案。
+  const token = writeTokens[region] + 1
+  writeTokens[region] = token
+
   const node = document.getElementById(REGION_IDS[region])
   if (!node) {
     return
@@ -33,10 +61,12 @@ function writeRegion(region, text) {
     return
   }
   node.textContent = ''
-  window.requestAnimationFrame(() => {
-    if (node.isConnected) {
-      node.textContent = message
+  scheduleWrite(() => {
+    // 序号仍是最新且节点仍在文档中才写入，否则放弃这次过期播报。
+    if (writeTokens[region] !== token || !node.isConnected) {
+      return
     }
+    node.textContent = message
   })
 }
 
@@ -52,6 +82,10 @@ export function announceError(text) {
 
 /** 清空两块区域，用于页面离开等需要静默的场景。 */
 export function clearAnnouncements() {
+  // 先递增两个区域的序号，取消所有尚未执行的写入回调，再清空文本。
+  Object.keys(writeTokens).forEach((region) => {
+    writeTokens[region] += 1
+  })
   if (typeof document === 'undefined') {
     return
   }
