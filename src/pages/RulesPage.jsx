@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
+import ConfirmButton from '../components/ConfirmButton.jsx'
+import ErrorNotice from '../components/ErrorNotice.jsx'
+import StatusMessage from '../components/StatusMessage.jsx'
 import TemplatePreview from '../components/TemplatePreview.jsx'
+import { announceStatus } from '../utils/announcer.js'
+import useStaggerReady from '../utils/useStaggerReady.js'
 import sampleRule from '../data/sampleRule.json'
 import {
   BUILTIN_RULES_DISCLAIMER_TEXT,
@@ -25,11 +30,14 @@ export default function RulesPage() {
   const [preview, setPreview] = useState(null)
   const [editingId, setEditingId] = useState('')
   const [editText, setEditText] = useState('')
+  const [editOriginal, setEditOriginal] = useState('')
   const [editError, setEditError] = useState('')
   const [manualCopyText, setManualCopyText] = useState('')
   const [fileBusy, setFileBusy] = useState(false)
   const fileInputRef = useRef(null)
   const manualCopyRef = useRef(null)
+  const editTextRef = useRef(null)
+  const editTriggerRef = useRef(null)
 
   /** 从本地重新读取规则列表，保证界面和存储一致。 */
   function refreshRules() {
@@ -58,6 +66,22 @@ export default function RulesPage() {
     refreshRules()
     refreshTemplates()
   }, [])
+
+  /** 进入编辑态后把焦点放进文本框，键盘用户可以立即修改。 */
+  useEffect(() => {
+    if (editingId && editTextRef.current) {
+      editTextRef.current.focus({ preventScroll: true })
+    }
+  }, [editingId])
+
+  /** 保存 / 取消后把焦点还给该条规则的「编辑」按钮。 */
+  function restoreEditFocus() {
+    const trigger = editTriggerRef.current
+    if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) {
+      trigger.focus({ preventScroll: true })
+    }
+    editTriggerRef.current = null
+  }
 
   /** 导入一段 JSON（单条或多条）；失败时只显示中文提示，绝不写入本地。 */
   function importText(text) {
@@ -181,26 +205,48 @@ export default function RulesPage() {
     }
   }
 
-  /** 进入编辑：把当前规则完整 JSON 放进文本框，用户可改 siteUrl 与选择器。 */
-  function handleEdit(rule) {
+  /**
+   * 进入编辑：把当前规则完整 JSON 放进文本框。
+   * 已有未保存修改时拦截切换，避免静默覆盖（修复 R7）。
+   */
+  function handleEdit(rule, event) {
+    if (editingId && editText !== editOriginal) {
+      setMessage({ type: 'warning', text: '当前规则有未保存修改，请先保存或取消。' })
+      if (editTextRef.current) {
+        editTextRef.current.focus({ preventScroll: true })
+      }
+      return
+    }
+    if (event && event.currentTarget) {
+      editTriggerRef.current = event.currentTarget
+    }
+    const text = JSON.stringify(rule, null, 2)
     setEditingId(rule.id)
-    setEditText(JSON.stringify(rule, null, 2))
+    setEditText(text)
+    setEditOriginal(text)
     setEditError('')
   }
 
-  /** 保存编辑：走 ruleService 的校验与写盘，失败时保留输入框并显示中文提示。 */
+  /** 保存编辑：校验失败时保留输入并把焦点还给文本框。 */
   function handleSaveEdit(id) {
     try {
       const rule = ruleService.updateFromJson(id, editText)
       setEditingId('')
       setEditText('')
+      setEditOriginal('')
       setEditError('')
       refreshRules()
-      setMessage({ type: 'success', text: `规则「${rule.name}」已保存。` })
+      const text = `规则「${rule.name}」已保存。`
+      setMessage({ type: 'success', text })
+      announceStatus(text)
+      restoreEditFocus()
     } catch (error) {
       const text = error.message || '保存失败，请检查规则内容。'
       setEditError(text)
       setMessage({ type: 'error', text })
+      if (editTextRef.current) {
+        editTextRef.current.focus({ preventScroll: true })
+      }
     }
   }
 
@@ -208,17 +254,22 @@ export default function RulesPage() {
   function handleCancelEdit() {
     setEditingId('')
     setEditText('')
+    setEditOriginal('')
     setEditError('')
+    restoreEditFocus()
   }
 
-  function handleRemove(id) {
+  /** 删除：两步确认由 ConfirmButton 承担，这里只执行真正删除。 */
+  function handleRemove(rule) {
     try {
-      ruleService.remove(id)
-      if (editingId === id) {
+      ruleService.remove(rule.id)
+      if (editingId === rule.id) {
         handleCancelEdit()
       }
       refreshRules()
-      setMessage({ type: 'success', text: '规则已删除。' })
+      const text = `已删除规则「${rule.name}」。`
+      setMessage({ type: 'success', text })
+      announceStatus(text)
     } catch (error) {
       setMessage({ type: 'error', text: error.message || '删除失败，请重试。' })
     }
@@ -226,6 +277,14 @@ export default function RulesPage() {
 
   // 启用内置模板与自定义规则共用 5 条上限；满额时提前禁用，避免无效点击
   const rulesFull = rules.length >= MAX_RULES
+
+  const templateStagger = useStaggerReady(templates.length)
+  const ruleStagger = useStaggerReady(rules.length)
+
+  // 同屏只展示一条阻断错误，由全局唯一 assertive live region 播报。
+  const blockingError =
+    templateError || (message.type === 'error' ? message.text : '') ||
+    (shareMessage.type === 'error' ? shareMessage.text : '')
 
   return (
     <div className="page rules-page">
@@ -237,6 +296,9 @@ export default function RulesPage() {
       <div className="disclaimer-banner" role="note">
         {DISCLAIMER_TEXT}
       </div>
+
+      {/* 校验失败时焦点必须留在编辑文本框，故此处不自动抢焦点 */}
+      {blockingError ? <ErrorNotice message={blockingError} /> : null}
 
       <section className="panel builtin-panel">
         <div className="builtin-head">
@@ -251,19 +313,16 @@ export default function RulesPage() {
           {BUILTIN_RULES_DISCLAIMER_TEXT}
         </div>
 
-        {templateError ? (
-          <p className="message message-error" role="alert">
-            {templateError}
-          </p>
-        ) : null}
-
         {templates.length === 0 && !templateError ? (
-          <div className="empty-state empty-compact">
-            <p>内置模板暂时不可用。</p>
-            <p>你仍可使用下方「导入规则」功能，已有规则不受影响。</p>
-          </div>
+          <StatusMessage
+            variant="empty"
+            compact
+            title="内置模板暂时不可用"
+            description="你仍可使用下方「导入规则」功能，已有规则不受影响。"
+            primary={{ label: '导入规则', onClick: () => document.getElementById('rule-json') && document.getElementById('rule-json').focus({ preventScroll: true }) }}
+          />
         ) : (
-          <ul className="template-list">
+          <ul className={`template-list${templateStagger ? ' stagger-list' : ''}`}>
             {templates.map((template) => (
               <li className="template-option" key={template.id}>
                 <div className="template-option-text">
@@ -338,13 +397,8 @@ export default function RulesPage() {
           />
         </div>
         <p className="import-hint">支持单条规则或「导出全部」生成的 JSON 数组；导入前会逐条校验。</p>
-        {message.text ? (
-          <p
-            className={`message message-${message.type}`}
-            role={message.type === 'error' ? 'alert' : 'status'}
-          >
-            {message.text}
-          </p>
+        {message.text && message.type !== 'error' ? (
+          <StatusMessage variant={message.type} description={message.text} autoDismiss={message.type !== 'warning'} />
         ) : null}
       </section>
 
@@ -365,13 +419,8 @@ export default function RulesPage() {
           {RULE_SHARE_DISCLAIMER_TEXT}
         </div>
 
-        {shareMessage.text ? (
-          <p
-            className={`message message-${shareMessage.type}`}
-            role={shareMessage.type === 'error' ? 'alert' : 'status'}
-          >
-            {shareMessage.text}
-          </p>
+        {shareMessage.text && shareMessage.type !== 'error' ? (
+          <StatusMessage variant={shareMessage.type} description={shareMessage.text} autoDismiss={shareMessage.type !== 'warning'} />
         ) : null}
 
         {manualCopyText ? (
@@ -391,38 +440,36 @@ export default function RulesPage() {
         ) : null}
 
         {rules.length === 0 ? (
-          <div className="empty-state">
-            <p>还没有规则。</p>
-            <p>点「载入示例规则」看看格式，再改成你自己的站点。</p>
-          </div>
+          <StatusMessage
+            variant="empty"
+            title="还没有规则"
+            description="点「载入示例规则」看看格式，再改成你自己的站点。"
+            primary={{ label: '载入示例规则', onClick: handleLoadSample }}
+          />
         ) : (
-          <ul className="rule-list">
+          <ul className={`rule-list${ruleStagger ? ' stagger-list' : ''}${rules.length > 30 ? ' long-list' : ''}`}>
             {rules.map((rule) => (
               <li
                 className={`rule-item${editingId === rule.id ? ' is-editing' : ''}`}
+                aria-current={editingId === rule.id ? 'true' : undefined}
                 key={rule.id}
               >
-                {editingId === rule.id ? (
-                  <div className="rule-edit">
-                    <label className="field-label" htmlFor={`rule-edit-${rule.id}`}>
-                      编辑规则 JSON（可修改站点地址与选择器）
-                    </label>
-                    <textarea
-                      id={`rule-edit-${rule.id}`}
-                      className="rule-input rule-edit-input"
-                      value={editText}
-                      onChange={(event) => {
-                        setEditText(event.target.value)
-                        setEditError('')
-                      }}
-                      spellCheck={false}
-                    />
-                    {editError ? (
-                      <p className="message message-error" role="alert">
-                        {editError}
-                      </p>
-                    ) : null}
-                    <div className="button-row">
+                {/* 规则名 / 站点 / 状态留在原位，编辑态只在下方展开文本框 */}
+                <div className="rule-main">
+                  <strong className="rule-name">{rule.name}</strong>
+                  <span className={`rule-source ${isBuiltinRule(rule) ? 'is-builtin' : 'is-custom'}`}>
+                    {isBuiltinRule(rule) ? '内置' : '自定义'}
+                  </span>
+                  <span className="rule-site">{rule.siteUrl}</span>
+                  <span className={`rule-status ${rule.enabled ? 'is-on' : 'is-off'}`}>
+                    {rule.enabled ? '已启用' : '已停用'}
+                  </span>
+                  {editingId === rule.id ? <span className="editing-badge">编辑中</span> : null}
+                </div>
+
+                <div className="rule-actions">
+                  {editingId === rule.id ? (
+                    <>
                       <button
                         type="button"
                         className="btn btn-small btn-primary"
@@ -433,24 +480,14 @@ export default function RulesPage() {
                       <button type="button" className="btn btn-small" onClick={handleCancelEdit}>
                         取消
                       </button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="rule-main">
-                      <strong className="rule-name">{rule.name}</strong>
-                      <span
-                        className={`rule-source ${isBuiltinRule(rule) ? 'is-builtin' : 'is-custom'}`}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        onClick={(event) => handleEdit(rule, event)}
                       >
-                        {isBuiltinRule(rule) ? '内置' : '自定义'}
-                      </span>
-                      <span className="rule-site">{rule.siteUrl}</span>
-                      <span className={`rule-status ${rule.enabled ? 'is-on' : 'is-off'}`}>
-                        {rule.enabled ? '已启用' : '已停用'}
-                      </span>
-                    </div>
-                    <div className="rule-actions">
-                      <button type="button" className="btn btn-small" onClick={() => handleEdit(rule)}>
                         编辑
                       </button>
                       <button
@@ -466,16 +503,36 @@ export default function RulesPage() {
                       <button type="button" className="btn btn-small" onClick={() => handleExport(rule)}>
                         导出
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-small btn-danger"
-                        onClick={() => handleRemove(rule.id)}
-                      >
-                        删除
-                      </button>
-                    </div>
-                  </>
-                )}
+                      <ConfirmButton
+                        message={`确认删除规则「${rule.name}」？`}
+                        ariaLabel={`删除规则「${rule.name}」`}
+                        onConfirm={() => handleRemove(rule)}
+                      />
+                    </>
+                  )}
+                </div>
+
+                {editingId === rule.id ? (
+                  <div className="rule-edit">
+                    <label className="field-label" htmlFor={`rule-edit-${rule.id}`}>
+                      编辑规则 JSON（可修改站点地址与选择器）
+                    </label>
+                    <textarea
+                      ref={editTextRef}
+                      id={`rule-edit-${rule.id}`}
+                      className="rule-input rule-edit-input"
+                      value={editText}
+                      onChange={(event) => {
+                        setEditText(event.target.value)
+                        setEditError('')
+                      }}
+                      spellCheck={false}
+                    />
+                    {editError ? (
+                      <p className="message message-error">{editError}</p>
+                    ) : null}
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>

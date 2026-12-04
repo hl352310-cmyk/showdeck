@@ -1,4 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import ConfirmButton from '../components/ConfirmButton.jsx'
+import ErrorNotice from '../components/ErrorNotice.jsx'
+import StatusMessage from '../components/StatusMessage.jsx'
+import { announceStatus } from '../utils/announcer.js'
+import useStaggerReady from '../utils/useStaggerReady.js'
 import calendarService, { WEEKDAY_FULL_LABELS, WEEKDAY_LABELS } from '../services/calendarService.js'
 import notificationService from '../services/notificationService.js'
 import progressService from '../services/progressService.js'
@@ -28,6 +33,7 @@ export default function CalendarPage() {
   const [following, setFollowing] = useState(() => progressService.listFollowing())
   const formRef = useRef(null)
   const titleInputRef = useRef(null)
+  const editTriggerRef = useRef(null)
 
   /** 从本地重新读取日程、追剧列表与通知权限，不触发任何网络请求。 */
   const refresh = useCallback(() => {
@@ -51,6 +57,7 @@ export default function CalendarPage() {
   }, [refresh])
 
   const upcoming = useMemo(() => calendarService.getUpcoming(7), [entries])
+  const groupStagger = useStaggerReady(upcoming.length)
 
   /** 按本地日期分组，空日期不显示，保持界面紧凑。 */
   const groups = useMemo(() => {
@@ -92,6 +99,15 @@ export default function CalendarPage() {
     }
   }
 
+  /** 保存 / 取消后把焦点还给该条目的「编辑」按钮。 */
+  function restoreEditFocus() {
+    const trigger = editTriggerRef.current
+    if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) {
+      trigger.focus({ preventScroll: true })
+    }
+    editTriggerRef.current = null
+  }
+
   /** 新增或保存一条日程；失败只显示中文提示，不写本地。 */
   function handleSubmit(event) {
     event.preventDefault()
@@ -102,17 +118,21 @@ export default function CalendarPage() {
       time: form.time,
       note: form.note,
     }
+    let successText = ''
     try {
       if (form.id) {
         calendarService.update(form.id, payload)
-        setMessage({ type: 'success', text: `已更新《${payload.title}》的更新日程。` })
+        successText = `已更新《${payload.title}》的更新日程。`
       } else {
         calendarService.add(payload)
-        setMessage({ type: 'success', text: `已添加《${payload.title}》的更新日程。` })
+        successText = `已添加《${payload.title}》的更新日程。`
       }
+      setMessage({ type: 'success', text: successText })
       setForm(EMPTY_FORM)
       setFormError('')
       refresh()
+      announceStatus(successText)
+      restoreEditFocus()
     } catch (error) {
       const text = error.message || '保存失败，请检查填写内容。'
       setFormError(text)
@@ -120,8 +140,14 @@ export default function CalendarPage() {
     }
   }
 
-  /** 进入编辑：把原日程填回表单并滚动到表单，方便直接修改。 */
-  function handleEdit(entry) {
+  /**
+   * 进入编辑：先 focus({preventScroll:true}) 再滚动一次；
+   * reduced-motion 下用 auto，避免二次滚动造成双段跳动。
+   */
+  function handleEdit(entry, event) {
+    if (event && event.currentTarget) {
+      editTriggerRef.current = event.currentTarget
+    }
     setForm({
       id: entry.id,
       dramaId: entry.dramaId || '',
@@ -132,11 +158,14 @@ export default function CalendarPage() {
     })
     setFormError('')
     setMessage({ type: 'info', text: `正在编辑《${entry.title}》，修改后点「保存日程」。` })
-    if (formRef.current && typeof formRef.current.scrollIntoView === 'function') {
-      formRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }
     if (titleInputRef.current) {
-      titleInputRef.current.focus()
+      titleInputRef.current.focus({ preventScroll: true })
+    }
+    if (formRef.current && typeof formRef.current.scrollIntoView === 'function') {
+      const reduce =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      formRef.current.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
     }
   }
 
@@ -144,21 +173,21 @@ export default function CalendarPage() {
   function handleCancelEdit() {
     setForm(EMPTY_FORM)
     setFormError('')
+    restoreEditFocus()
   }
 
-  /** 删除前二次确认，避免误触；删除后立刻刷新界面。 */
+  /** 删除：两步确认由 ConfirmButton 承担；这里只执行真正删除。 */
   function handleRemove(entry) {
-    const confirmed = window.confirm(`确定删除《${entry.title}》的这条更新日程吗？删除后可在页面重新添加。`)
-    if (!confirmed) {
-      return
-    }
     try {
       calendarService.remove(entry.id)
       if (form.id === entry.id) {
-        handleCancelEdit()
+        setForm(EMPTY_FORM)
+        setFormError('')
       }
       refresh()
-      setMessage({ type: 'success', text: `已删除《${entry.title}》的更新日程。` })
+      const text = `已删除《${entry.title}》的更新日程。`
+      setMessage({ type: 'success', text })
+      announceStatus(text)
     } catch (error) {
       setMessage({ type: 'error', text: error.message || '删除失败，请重试。' })
     }
@@ -189,7 +218,22 @@ export default function CalendarPage() {
     }
   }
 
-  const permissionText = notificationService.describePermission(permission)
+  // denied 是终态而非错误：静态指引，按钮保持禁用，不出现「请重试」。
+  const permissionText = permission === 'denied'
+    ? '已拒绝：请在浏览器站点设置中允许通知；日程功能不受影响。'
+    : notificationService.describePermission(permission)
+
+  // 同屏只展示一条阻断错误，由唯一 assertive live region 播报。
+  const blockingError =
+    message.type === 'error' ? message.text
+      : noticeMessage.type === 'error' ? noticeMessage.text
+        : formError || ''
+
+  useEffect(() => {
+    if (noticeMessage.type === 'success') {
+      announceStatus(noticeMessage.text)
+    }
+  }, [noticeMessage.type, noticeMessage.text])
 
   return (
     <div className="page calendar-page">
@@ -201,6 +245,8 @@ export default function CalendarPage() {
       <div className="disclaimer-banner" role="note">
         日程与提醒只保存在这台设备的浏览器里，不上传、不联网，也不收集任何数据。
       </div>
+
+      {blockingError ? <ErrorNotice message={blockingError} autoFocus /> : null}
 
       <section className="panel notice-panel" aria-labelledby="notice-title">
         <div className="notice-head">
@@ -231,17 +277,20 @@ export default function CalendarPage() {
             <span className="notice-hint">点击后浏览器会弹出授权提示，由你决定是否允许。</span>
           </div>
         )}
-        {noticeMessage.text ? (
-          <p
-            className={`message message-${noticeMessage.type}`}
-            role={noticeMessage.type === 'error' ? 'alert' : 'status'}
-          >
-            {noticeMessage.text}
-          </p>
+        {noticeMessage.text && noticeMessage.type !== 'error' ? (
+          <StatusMessage
+            variant={noticeMessage.type}
+            description={noticeMessage.text}
+            autoDismiss={noticeMessage.type !== 'warning'}
+          />
         ) : null}
       </section>
 
-      <section className="panel" ref={formRef} aria-labelledby="calendar-form-title">
+      <section
+        className="panel scroll-anchor"
+        ref={formRef}
+        aria-labelledby="calendar-form-title"
+      >
         <h2 id="calendar-form-title">{form.id ? '编辑日程' : '添加更新日程'}</h2>
         <form onSubmit={handleSubmit}>
           <div className="form-grid">
@@ -316,9 +365,6 @@ export default function CalendarPage() {
               />
             </div>
           </div>
-          {formError ? (
-            <p className="message message-error" role="alert">{formError}</p>
-          ) : null}
           <div className="button-row">
             <button type="submit" className="btn btn-primary">
               {form.id ? '保存日程' : '添加日程'}
@@ -332,13 +378,8 @@ export default function CalendarPage() {
         </form>
       </section>
 
-      {message.text ? (
-        <p
-          className={`message message-${message.type}`}
-          role={message.type === 'error' ? 'alert' : 'status'}
-        >
-          {message.text}
-        </p>
+      {message.text && message.type !== 'error' ? (
+        <StatusMessage variant={message.type} description={message.text} autoDismiss={message.type !== 'warning'} />
       ) : null}
 
       <section className="panel calendar-list-panel" aria-labelledby="calendar-list-title">
@@ -348,18 +389,32 @@ export default function CalendarPage() {
         </div>
 
         {entries.length === 0 ? (
-          <div className="empty-state">
-            <p className="empty-title">还没有更新日程</p>
-            <p>在上方填一次剧名和星期，就能把周更时间记在这里。</p>
-            <p>日程只保存在本机，随时可以添加、修改或删除。</p>
-          </div>
+          <StatusMessage
+            variant="empty"
+            title="还没有更新日程"
+            description="在上方填一次剧名和星期，就能把周更时间记在这里；日程只保存在本机。"
+            primary={{
+              label: '添加日程',
+              onClick: () => titleInputRef.current && titleInputRef.current.focus({ preventScroll: true }),
+            }}
+          />
         ) : groups.length === 0 ? (
-          <div className="empty-state">
-            <p className="empty-title">未来 7 天没有更新</p>
-            <p>你的日程都在，下周同一时间会再出现在这里。</p>
-          </div>
+          <StatusMessage
+            variant="empty"
+            title="未来 7 天没有更新"
+            description="你的日程都在，下周同一时间会再出现在这里。"
+            primary={{ label: '添加日程', onClick: () => {
+              if (!formRef.current) {
+                return
+              }
+              const reduce =
+                typeof window.matchMedia === 'function' &&
+                window.matchMedia('(prefers-reduced-motion: reduce)').matches
+              formRef.current.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
+            } }}
+          />
         ) : (
-          <div className="calendar-days">
+          <div className={`calendar-days${groupStagger ? ' stagger-group' : ''}`}>
             {groups.map((group) => (
               <article className="calendar-day" key={group.key}>
                 <header className="calendar-day-head">
@@ -371,12 +426,19 @@ export default function CalendarPage() {
                 </header>
                 <ul className="calendar-entry-list">
                   {group.items.map((item) => (
-                    <li className="calendar-entry" key={item.id}>
+                    <li
+                      className={`calendar-entry${form.id === item.id ? ' is-editing' : ''}`}
+                      aria-current={form.id === item.id ? 'true' : undefined}
+                      key={item.id}
+                    >
                       <span className={`calendar-entry-time${item.allDay ? ' is-allday' : ''}`}>
                         {item.timeLabel}
                       </span>
                       <div className="calendar-entry-main">
-                        <strong className="calendar-entry-title">{item.title}</strong>
+                        <strong className="calendar-entry-title">
+                          {item.title}
+                          {form.id === item.id ? <span className="editing-badge">编辑中</span> : null}
+                        </strong>
                         <span className="calendar-entry-meta">
                           {WEEKDAY_LABELS[item.weekday]}
                           {item.note ? ` · ${item.note}` : ''}
@@ -386,19 +448,16 @@ export default function CalendarPage() {
                         <button
                           type="button"
                           className="btn btn-small"
-                          onClick={() => handleEdit(item)}
+                          onClick={(event) => handleEdit(item, event)}
                           aria-label={`编辑《${item.title}》的更新日程`}
                         >
                           编辑
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-small btn-danger"
-                          onClick={() => handleRemove(item)}
-                          aria-label={`删除《${item.title}》的更新日程`}
-                        >
-                          删除
-                        </button>
+                        <ConfirmButton
+                          message={`确认删除《${item.title}》的这条更新日程？`}
+                          ariaLabel={`删除《${item.title}》的更新日程`}
+                          onConfirm={() => handleRemove(item)}
+                        />
                       </div>
                     </li>
                   ))}

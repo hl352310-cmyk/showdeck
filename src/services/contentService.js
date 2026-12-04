@@ -127,6 +127,9 @@ export async function search(keyword, rules = []) {
 
   merged.warnings = warnings
   merged.failedRules = failedRules
+  // 整体失败标志：所有启用规则都失败（不是部分规则降级）。
+  // 供 HomePage 区分「整体失败保留旧结果」与「部分失败走 partial-warning」，不改动后端 API 契约。
+  merged.allFailed = enabled.length > 0 && failedRules === enabled.length
   rememberDramas(merged, enabled)
   return merged
 }

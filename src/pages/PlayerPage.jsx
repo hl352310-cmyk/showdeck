@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import ErrorNotice from '../components/ErrorNotice.jsx'
+import StatusMessage from '../components/StatusMessage.jsx'
+import { announceStatus } from '../utils/announcer.js'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
@@ -8,9 +10,32 @@ import { buildProgressKey } from '../models/schemas.js'
 import { flattenEpisodes } from '../utils/episodes.js'
 import { formatTime } from '../utils/format.js'
 
+/** 精确指针设备才启用 hover 时间预览；触摸设备不显示。 */
+const FINE_POINTER =
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(pointer: fine)').matches
+
+/** 倍速档位，按数组顺序循环。 */
+const SPEEDS = [0.75, 1, 1.25, 1.5, 2]
+
+const REDUCE_MOTION =
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const COARSE_POINTER =
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(pointer: coarse)').matches
+
+/** 控件自动隐藏：触摸设备 3500ms，其余 2500ms；reduced-motion 下不隐藏。 */
+const IDLE_MS = COARSE_POINTER ? 3500 : 2500
+
 /**
- * 播放器：原生 video + 自定义播放/暂停、进度条、上下集。
+ * 播放器：原生 video + 自定义播放/暂停、进度条、全屏、上下集、hover 时间预览与键盘快捷键。
  * 进度只在退出 / 暂停 / 切集 / 播完时写盘；timeupdate 仅更新内存位置。
+ * 舞台与控制栏由 .player-frame 包成一体，全屏目标是 frame，控件随视频一起全屏。
  */
 export default function PlayerPage() {
   const params = useParams()
@@ -55,11 +80,13 @@ export default function PlayerPage() {
   const seasons = (context && context.seasons) || (drama && drama.seasons) || []
   const progressKey = buildProgressKey(dramaId, seasonNumber, episodeNumber)
   const videoRef = useRef(null)
+  const frameRef = useRef(null)
   const positionRef = useRef(0)
   const durationRef = useRef(0)
   const lastRenderedSecond = useRef(-1)
   const savedProgressRef = useRef(null)
   const persistRef = useRef(null)
+  const idleTimerRef = useRef(null)
 
   // 每次渲染都保存一份「当前集」快照，切集 / 卸载时绝不会写错进度键。
   const currentRef = useRef({})
@@ -68,10 +95,19 @@ export default function PlayerPage() {
   const [playUrl, setPlayUrl] = useState('')
   const [loading, setLoading] = useState(Boolean(currentEpisode && rule))
   const [error, setError] = useState('')
+  const [errorKind, setErrorKind] = useState('')
+  const [retryToken, setRetryToken] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(null)
+  const [isFullscreen, setIsFullscreen] = useState(false)
+  const [hoverPreview, setHoverPreview] = useState(null)
+  const [muted, setMuted] = useState(false)
+  const [volume, setVolume] = useState(1)
+  const [speedIndex, setSpeedIndex] = useState(1)
+  const [pipAvailable, setPipAvailable] = useState(false)
+  const [controlsHidden, setControlsHidden] = useState(false)
 
   /** 保存当前集进度：只在暂停 / 切集 / 离开 / 播完时调用。 */
   function persistCurrent() {
@@ -123,12 +159,13 @@ export default function PlayerPage() {
     savedProgressRef.current = progressService.get(progressKey)
   }, [progressKey])
 
-  /** 解析播放直链。 */
+  /** 解析播放直链。retryToken 变化时重试，不自动循环重试。 */
   useEffect(() => {
     let active = true
     setPlayUrl('')
     setError('')
-    setNotice('')
+    setErrorKind('')
+    setNotice(null)
     positionRef.current = 0
     durationRef.current = 0
     setCurrentTime(0)
@@ -137,6 +174,7 @@ export default function PlayerPage() {
 
     if (!currentEpisode || !currentEpisode.detailUrl) {
       setError('这一集没有播放地址，请返回详情页检查规则。')
+      setErrorKind('url')
       setLoading(false)
       return () => {
         active = false
@@ -144,6 +182,7 @@ export default function PlayerPage() {
     }
     if (!rule) {
       setError('没有找到对应的规则，请到「规则」页导入并启用规则。')
+      setErrorKind('rule')
       setLoading(false)
       return () => {
         active = false
@@ -165,12 +204,72 @@ export default function PlayerPage() {
           return
         }
         setError(playError.message || '解析播放地址失败，请稍后重试。')
+        setErrorKind('parse')
         setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [currentEpisode && currentEpisode.detailUrl, rule && rule.id])
+  }, [currentEpisode && currentEpisode.detailUrl, rule && rule.id, retryToken])
+
+  /** 同步 fullscreenchange：无论从按钮还是 Esc 退出，状态都跟浏览器一致。 */
+  useEffect(() => {
+    function syncFullscreen() {
+      setIsFullscreen(Boolean(document.fullscreenElement))
+    }
+    document.addEventListener('fullscreenchange', syncFullscreen)
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen)
+  }, [])
+
+  // P1：音量 / 静音 / 倍速同步到原生 video 元素
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video) {
+      return
+    }
+    video.volume = volume
+    video.muted = muted
+    video.playbackRate = SPEEDS[speedIndex]
+  }, [volume, muted, speedIndex, playUrl])
+
+  // P1：画中画能力检测（仅能力检测，不主动进入）
+  useEffect(() => {
+    setPipAvailable(Boolean(playUrl && document.pictureInPictureEnabled))
+  }, [playUrl])
+
+  // P1：播放中且指针静止后淡出控件；暂停 / 结束 / 错误永远显示；reduce 下不隐藏
+  useEffect(() => {
+    if (REDUCE_MOTION || !playing || error || !playUrl) {
+      setControlsHidden(false)
+      return undefined
+    }
+    idleTimerRef.current = window.setTimeout(() => setControlsHidden(true), IDLE_MS)
+    return () => {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current)
+        idleTimerRef.current = null
+      }
+    }
+  }, [playing, error, playUrl])
+
+  /** 指针移动 / 键盘 / 焦点变化时立即唤出控件并重新计时。 */
+  const wakeControls = useCallback(() => {
+    setControlsHidden(false)
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current)
+      idleTimerRef.current = null
+    }
+    if (REDUCE_MOTION || !playing || error) {
+      return
+    }
+    idleTimerRef.current = window.setTimeout(() => setControlsHidden(true), IDLE_MS)
+  }, [playing, error])
+
+  const toggleMute = useCallback(() => setMuted((value) => !value), [])
+
+  const adjustVolume = useCallback((delta) => {
+    setVolume((value) => Math.max(0, Math.min(1, Math.round((value + delta) * 10) / 10)))
+  }, [])
 
   function handleLoadedMetadata(event) {
     const video = event.currentTarget
@@ -183,7 +282,10 @@ export default function PlayerPage() {
         video.currentTime = Number(saved.positionSeconds)
         positionRef.current = Number(saved.positionSeconds)
         setCurrentTime(Math.floor(Number(saved.positionSeconds)))
-        setNotice(`已从第 ${Math.floor(Number(saved.positionSeconds) / 60)} 分钟继续播放。`)
+        setNotice({
+          text: `已从第 ${Math.floor(Number(saved.positionSeconds) / 60)} 分钟继续播放。`,
+          fromStart: true,
+        })
       } catch (seekError) {
         // 某些浏览器在 metadata 阶段还不允许 seek，忽略即可，不影响播放。
       }
@@ -200,7 +302,7 @@ export default function PlayerPage() {
     }
   }
 
-  function togglePlay() {
+  const togglePlay = useCallback(() => {
     const video = videoRef.current
     if (!video || !playUrl) {
       return
@@ -208,12 +310,29 @@ export default function PlayerPage() {
     if (video.paused) {
       video.play().catch(() => {
         setError('浏览器阻止了播放，请再点一次播放按钮。')
+        setErrorKind('play')
       })
     } else {
       // pause 事件里统一落盘，避免这里再写一次
       video.pause()
     }
-  }
+  }, [playUrl])
+
+  /** 相对跳转：键盘快捷键使用。 */
+  const seekBy = useCallback((seconds) => {
+    const video = videoRef.current
+    if (!video || !durationRef.current) {
+      return
+    }
+    const next = Math.max(0, Math.min(durationRef.current, (video.currentTime || 0) + seconds))
+    try {
+      video.currentTime = next
+      positionRef.current = next
+      setCurrentTime(Math.floor(next))
+    } catch (seekError) {
+      setNotice({ text: '当前视频还不支持拖动进度。', fromStart: false })
+    }
+  }, [])
 
   function handleSeek(event) {
     const video = videoRef.current
@@ -226,20 +345,57 @@ export default function PlayerPage() {
       positionRef.current = value
       setCurrentTime(Math.floor(value))
     } catch (seekError) {
-      setNotice('当前视频还不支持拖动进度。')
+      setNotice({ text: '当前视频还不支持拖动进度。', fromStart: false })
     }
   }
 
-  /** 切集前先保存当前集的秒数，再带着新上下文跳转。 */
+  /** hover 时间预览：ratio 由指针在轨道内的相对位置计算。 */
+  function handleRangePointerMove(event) {
+    if (!FINE_POINTER || !durationRef.current) {
+      return
+    }
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0) {
+      return
+    }
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+    setHoverPreview({
+      x: Math.round(ratio * rect.width),
+      text: formatTime(Math.floor(ratio * durationRef.current)),
+    })
+  }
+
+  /** 续看的反向操作：从头播放并重新落盘。 */
+  function playFromStart() {
+    const video = videoRef.current
+    if (!video) {
+      return
+    }
+    try {
+      video.currentTime = 0
+    } catch (seekError) {
+      // 极端情况下不能 seek，仍按 0 秒落盘
+    }
+    positionRef.current = 0
+    setCurrentTime(0)
+    savedProgressRef.current = null
+    persistCurrent()
+    const text = '已从开头播放，本次进度会从第 0 秒开始保存。'
+    setNotice({ text, fromStart: false })
+    announceStatus(text)
+  }
+
+  /**
+   * 切集：keyed 重挂载会触发本组件 cleanup 的 persistCurrent()，
+   * 因此这里不再手动写盘，避免同一集双重落盘。
+   */
   function switchEpisode(offset) {
     const target = flatEpisodes[currentIndex + offset]
     if (!target) {
       return
     }
-    persistCurrent()
-    // 清掉内存位置，避免新的一集误用上一集的秒数
-    positionRef.current = 0
-    durationRef.current = 0
+    // 不清零 positionRef/durationRef：新一集是全新组件实例，ref 天然为 0；
+    // 这里若清零，unmount cleanup 的 persistCurrent 会读到 0 而漏存当前集进度。
     const nextContext = {
       ...(context || {}),
       dramaId,
@@ -251,126 +407,317 @@ export default function PlayerPage() {
     contentService.savePlaybackContext(nextContext)
     navigate(`/play/${encodeURIComponent(dramaId)}/${target.season || seasonNumber}/${target.index}`, {
       state: nextContext,
+      // 连看多集后一次返回直达详情/首页
+      replace: true,
     })
   }
 
-  function toggleFullscreen() {
-    const stage = videoRef.current && videoRef.current.parentElement
-    if (!stage) {
+  /** 全屏目标是 .player-frame，控件随 frame 一起进入全屏。 */
+  const toggleFullscreen = useCallback(() => {
+    const frame = frameRef.current
+    if (!frame) {
       return
     }
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {})
-    } else if (typeof stage.requestFullscreen === 'function') {
-      stage.requestFullscreen().catch(() => {})
+      return
+    }
+    if (typeof frame.requestFullscreen !== 'function') {
+      setNotice({
+        text: '当前浏览器或环境不支持全屏播放，请检查浏览器设置。',
+        fromStart: false,
+      })
+      return
+    }
+    frame.requestFullscreen().catch(() => {
+      setNotice({ text: '无法进入全屏，请检查浏览器设置后重试。', fromStart: false })
+    })
+  }, [])
+
+  /** 倍速循环：0.75 → 1 → 1.25 → 1.5 → 2 → 0.75。 */
+  function cycleSpeed() {
+    setSpeedIndex((index) => (index + 1) % SPEEDS.length)
+  }
+
+  function handleVolumeInput(event) {
+    const next = Number(event.target.value)
+    setVolume(next)
+    setMuted(next === 0)
+  }
+
+  /** 画中画：能力检测失败时给中文提示，不抛错。 */
+  async function togglePip() {
+    const video = videoRef.current
+    if (!video || !document.pictureInPictureEnabled) {
+      setNotice({ text: '当前浏览器不支持画中画。', fromStart: false })
+      return
+    }
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture()
+      } else {
+        await video.requestPictureInPicture()
+      }
+    } catch (pipError) {
+      setNotice({ text: '画中画开启失败，请检查浏览器设置。', fromStart: false })
     }
   }
+
+  /** 全局快捷键：焦点在输入控件时完全让位，不劫持打字。 */
+  useEffect(() => {
+    function handleKeyDown(event) {
+      const target = event.target
+      const tag = target && target.tagName ? String(target.tagName).toLowerCase() : ''
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (target && target.isContentEditable)) {
+        return
+      }
+      if (!videoRef.current) {
+        return
+      }
+      if (event.key === ' ' || event.key === 'k' || event.key === 'K') {
+        event.preventDefault()
+        togglePlay()
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault()
+        seekBy(-5)
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault()
+        seekBy(5)
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        adjustVolume(0.1)
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        adjustVolume(-0.1)
+      } else if (event.key === 'm' || event.key === 'M') {
+        event.preventDefault()
+        toggleMute()
+      } else if (event.key === 'f' || event.key === 'F') {
+        event.preventDefault()
+        toggleFullscreen()
+      } else if (event.key === 'Escape' && document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {})
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [togglePlay, seekBy, toggleFullscreen, adjustVolume, toggleMute])
 
   const title = drama ? drama.title : '播放器'
   const canPrev = currentIndex > 0
   const canNext = currentIndex >= 0 && currentIndex < flatEpisodes.length - 1
   const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0
+  // P1 浮层进度条只接受 0–1 无单位比值，scaleX 不接受百分比
+  const ratio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0
+  const controlsDisabled = !playUrl || Boolean(error)
+  const errorLink = errorKind === 'rule'
+    ? { to: '/rules', label: '前往规则页' }
+    : {
+        to: `/detail/${encodeURIComponent(dramaId)}`,
+        label: errorKind === 'video' ? '返回详情换一集' : '返回详情',
+      }
 
   return (
     <div className="page player-page">
       <div className="player-topline">
         <Link className="btn btn-ghost back-link" to={`/detail/${encodeURIComponent(dramaId)}`}>← 返回详情</Link>
-        <span className="player-title" title={title}>{title}</span>
+        <Link className="btn btn-ghost back-home-link" to="/">← 返回首页</Link>
+        <h1 className="player-title" title={title}>{title}</h1>
       </div>
 
-      <div className="player-stage">
-        {playUrl ? (
-          <video
-            key={progressKey}
-            ref={videoRef}
-            className="player-video"
-            src={playUrl}
-            preload="metadata"
-            playsInline
-            onClick={togglePlay}
-            onLoadedMetadata={handleLoadedMetadata}
-            onTimeUpdate={handleTimeUpdate}
-            onDurationChange={(event) => {
-              const total = Number(event.currentTarget.duration) || 0
-              durationRef.current = total
-              setDuration(total)
-            }}
-            onPlay={() => setPlaying(true)}
-            onPause={() => {
-              setPlaying(false)
-              persistCurrent()
-            }}
-            onEnded={() => {
-              setPlaying(false)
-              positionRef.current = durationRef.current
-              setCurrentTime(Math.floor(durationRef.current))
-              persistCurrent()
-            }}
-            onError={() => setError('视频加载失败，请检查播放地址是否可访问或规则是否过期。')}
-          />
-        ) : (
-          <div className="player-placeholder">
-            {loading ? (
-              <div className="player-spinner" aria-label="正在解析播放地址" />
-            ) : (
-              <p>等待播放地址</p>
-            )}
+      <div
+        className={`player-frame${controlsHidden ? ' controls-hidden' : ''}`}
+        ref={frameRef}
+        onPointerMove={wakeControls}
+        onPointerDown={wakeControls}
+        onKeyDown={wakeControls}
+        onFocusCapture={wakeControls}
+      >
+        <div className="player-stage" aria-busy={loading}>
+          {playUrl ? (
+            <video
+              key={progressKey}
+              ref={videoRef}
+              className="player-video"
+              src={playUrl}
+              preload="metadata"
+              playsInline
+              onClick={togglePlay}
+              onLoadedMetadata={handleLoadedMetadata}
+              onTimeUpdate={handleTimeUpdate}
+              onDurationChange={(event) => {
+                const total = Number(event.currentTarget.duration) || 0
+                durationRef.current = total
+                setDuration(total)
+              }}
+              onPlay={() => setPlaying(true)}
+              onPause={() => {
+                setPlaying(false)
+                persistCurrent()
+              }}
+              onEnded={() => {
+                setPlaying(false)
+                positionRef.current = durationRef.current
+                setCurrentTime(Math.floor(durationRef.current))
+                persistCurrent()
+              }}
+              onError={() => {
+                setError('视频加载失败，请返回详情换一集，或检查播放地址是否可访问。')
+                setErrorKind('video')
+              }}
+            />
+          ) : (
+            <div className="player-placeholder" role="status">
+              {loading ? (
+                <div className="player-spinner" aria-label="正在解析播放地址" />
+              ) : (
+                <p>等待播放地址</p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="player-controls panel">
+          <div className="player-control-row">
+            <button
+              type="button"
+              className="player-button player-play-button"
+              onClick={togglePlay}
+              disabled={controlsDisabled}
+              aria-label={playing ? '暂停' : '播放'}
+            >
+              {playing ? (
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z" /></svg>
+              ) : (
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg>
+              )}
+            </button>
+            <button
+              type="button"
+              className="player-button"
+              onClick={toggleMute}
+              disabled={controlsDisabled}
+              aria-label={muted || volume === 0 ? '取消静音' : '静音'}
+              aria-pressed={muted || volume === 0}
+            >
+              {muted || volume === 0 ? (
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9zm12.5 3 3.5 3.5-1.4 1.4L14 13.4 10.5 17 9 15.6 12.6 12 9 8.4 10.4 7 14 10.6 17.6 7 19 8.4z" /></svg>
+              ) : (
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zm-2.5-9v2.1a7 7 0 0 1 0 13.8V21a9 9 0 0 0 0-18z" /></svg>
+              )}
+            </button>
+            <span className="player-volume">
+              <input
+                className="player-volume-range"
+                type="range"
+                min="0"
+                max="1"
+                step="0.1"
+                value={muted ? 0 : volume}
+                onChange={handleVolumeInput}
+                disabled={controlsDisabled}
+                aria-label="音量"
+              />
+            </span>
+            <div className="player-range-wrap" style={{ '--ratio': ratio }}>
+              {hoverPreview ? (
+                <span className="player-seek-preview" style={{ '--hover-x': `${hoverPreview.x}px` }}>
+                  {hoverPreview.text}
+                </span>
+              ) : null}
+              {/* 视觉层：track/fill/thumb；thumb 不进缩放层，避免变形 */}
+              <div className="player-range-track" aria-hidden="true" />
+              <div className="player-range-fill" aria-hidden="true" />
+              <span className="player-range-thumb" aria-hidden="true" />
+              {/* 原生 range 保留为透明交互层：拖拽、键盘与 aria 行为不变 */}
+              <input
+                className="player-range"
+                type="range"
+                min="0"
+                max={duration > 0 ? Math.floor(duration) : 0}
+                value={Math.min(currentTime, duration > 0 ? Math.floor(duration) : 0)}
+                onChange={handleSeek}
+                onPointerMove={handleRangePointerMove}
+                onPointerDown={wakeControls}
+                onPointerLeave={() => setHoverPreview(null)}
+                disabled={controlsDisabled || duration <= 0}
+                style={{ '--progress': `${progressPercent}%` }}
+                aria-label="播放进度"
+                aria-valuetext={duration > 0
+                  ? `第 ${formatTime(currentTime)}，共 ${formatTime(duration)}`
+                  : '暂无可播放进度'}
+              />
+            </div>
+            <span className="player-time">{formatTime(currentTime)} / {formatTime(duration)}</span>
+            <button
+              type="button"
+              className="btn btn-small player-speed"
+              onClick={cycleSpeed}
+              disabled={controlsDisabled}
+              aria-label={`播放速度 ${SPEEDS[speedIndex]} 倍，点击切换`}
+            >
+              {SPEEDS[speedIndex]}×
+            </button>
+            {pipAvailable ? (
+              <button
+                type="button"
+                className="player-button"
+                onClick={togglePip}
+                disabled={controlsDisabled}
+                aria-label="画中画"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zm2 2v10h14V7zm7 2h7v6h-7z" /></svg>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="player-button"
+              onClick={toggleFullscreen}
+              disabled={!playUrl}
+              aria-label={isFullscreen ? '退出全屏' : '全屏'}
+              aria-pressed={isFullscreen}
+            >
+              {isFullscreen ? (
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h2V6h4V4H4zm12-6h2v4h4v2h-6zm2 10h2v6h-6v-2h4zM4 14h6v6H8v-4H4z" /></svg>
+              ) : (
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z" /></svg>
+              )}
+            </button>
           </div>
-        )}
+          <div className="player-nav">
+            <button type="button" className="btn btn-secondary" onClick={() => switchEpisode(-1)} disabled={!canPrev}>
+              上一集
+            </button>
+            <span className="player-episode-label">
+              第 {seasonNumber} 季 · 第 {episodeNumber} 集
+            </span>
+            <button type="button" className="btn btn-secondary" onClick={() => switchEpisode(1)} disabled={!canNext}>
+              下一集
+            </button>
+          </div>
+        </div>
       </div>
 
       {error ? (
         <ErrorNotice
           message={error}
-          to={`/detail/${encodeURIComponent(dramaId)}`}
-          toLabel="返回详情"
+          onRetry={errorKind === 'parse' ? () => setRetryToken((value) => value + 1) : null}
+          retryLabel="重试解析"
+          to={errorLink.to}
+          toLabel={errorLink.label}
+          autoFocus
         />
       ) : null}
-      {notice && !error ? <p className="message message-info inline-notice" role="status">{notice}</p> : null}
 
-      <div className="player-controls panel">
-        <div className="player-control-row">
-          <button
-            type="button"
-            className="player-button player-play-button"
-            onClick={togglePlay}
-            disabled={!playUrl}
-            aria-label={playing ? '暂停' : '播放'}
-          >
-            {playing ? (
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z" /></svg>
-            ) : (
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg>
-            )}
-          </button>
-          <input
-            className="player-range"
-            type="range"
-            min="0"
-            max={duration > 0 ? Math.floor(duration) : 0}
-            value={Math.min(currentTime, duration > 0 ? Math.floor(duration) : 0)}
-            onChange={handleSeek}
-            disabled={!playUrl || duration <= 0}
-            style={{ '--progress': `${progressPercent}%` }}
-            aria-label="播放进度"
-          />
-          <span className="player-time">{formatTime(currentTime)} / {formatTime(duration)}</span>
-          <button type="button" className="player-button" onClick={toggleFullscreen} disabled={!playUrl} aria-label="全屏">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z" /></svg>
-          </button>
-        </div>
-        <div className="player-nav">
-          <button type="button" className="btn btn-secondary" onClick={() => switchEpisode(-1)} disabled={!canPrev}>
-            上一集
-          </button>
-          <span className="player-episode-label">
-            第 {seasonNumber} 季 · 第 {episodeNumber} 集
-          </span>
-          <button type="button" className="btn btn-secondary" onClick={() => switchEpisode(1)} disabled={!canNext}>
-            下一集
-          </button>
-        </div>
-      </div>
+      {notice && !error ? (
+        <StatusMessage
+          variant="info"
+          className="inline-notice"
+          description={notice.text}
+          primary={notice.fromStart ? { label: '从头播放', onClick: playFromStart } : null}
+          autoDismiss
+        />
+      ) : null}
     </div>
   )
 }

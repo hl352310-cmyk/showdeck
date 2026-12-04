@@ -1,8 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT, MAX_RULES } from '../models/schemas.js'
 import { enableTemplate } from '../services/builtinTemplateService.js'
 import ruleService from '../services/ruleService.js'
 import settingsService from '../services/settingsService.js'
+import { announceError } from '../utils/announcer.js'
 import TemplatePreview from './TemplatePreview.jsx'
 
 /**
@@ -17,11 +18,99 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
   const [importFailed, setImportFailed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
+  const dialogRef = useRef(null)
+  const onDoneRef = useRef(onDone)
+  onDoneRef.current = onDone
+
+  // 错误统一交给全局唯一的 assertive live region 播报，这里不再加 role="alert"。
+  useEffect(() => {
+    if (templateError) {
+      announceError(templateError)
+    }
+  }, [templateError])
+
+  useEffect(() => {
+    if (message.type === 'error' && message.text) {
+      announceError(message.text)
+    }
+  }, [message.type, message.text])
 
   const selectedTemplates = useMemo(
     () => templates.filter((template) => selectedIds.includes(template.id)),
     [templates, selectedIds],
   )
+
+  /**
+   * 引导弹窗焦点锁与 Esc（复用 TemplatePreview.jsx 的模式）。
+   * 预览弹窗打开时让位给预览自己的焦点锁，避免两层 keydown 相互抢焦点。
+   */
+  useEffect(() => {
+    if (preview) {
+      return undefined
+    }
+    const focusable = dialogRef.current
+      ? Array.from(
+          dialogRef.current.querySelectorAll(
+            'button:not(:disabled), input:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+          ),
+        )
+      : []
+    if (focusable.length > 0) {
+      focusable[0].focus({ preventScroll: true })
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onDoneRef.current()
+        return
+      }
+      if (event.key !== 'Tab' || !dialogRef.current) {
+        return
+      }
+      const items = Array.from(
+        dialogRef.current.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+      )
+      if (items.length === 0) {
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [preview])
+
+  /**
+   * 关闭后焦点归还：优先回到打开前的触发元素；首次启动没有触发元素（activeElement 为 body）
+   * 时退回到主内容区第一个可聚焦元素，绝不让焦点滞留 body。
+   * 该 effect 只在真正卸载时运行，不受预览弹窗开关影响。
+   */
+  useEffect(() => {
+    const trigger = document.activeElement
+    return () => {
+      const fallback = document.querySelector(
+        '.app-main input:not([disabled]), .app-main button:not([disabled]), .app-main a[href], .app-main [tabindex]:not([tabindex="-1"])',
+      )
+      const target =
+        trigger && trigger !== document.body && document.contains(trigger) ? trigger : fallback
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true })
+      }
+    }
+  }, [])
 
   /** 勾选/取消勾选，默认全不勾选。 */
   function toggleSelect(id) {
@@ -88,6 +177,7 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
   return (
     <div className="onboarding-overlay">
       <div
+        ref={dialogRef}
         className="onboarding-card"
         role="dialog"
         aria-modal="true"
@@ -110,7 +200,7 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
         </p>
 
         {templateError ? (
-          <p className="message message-error" role="alert">
+          <p className="message message-error" role="group">
             {templateError}
           </p>
         ) : null}
@@ -165,7 +255,7 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
         </div>
 
         {message.text ? (
-          <p className={`message message-${message.type}`} role="alert">
+          <p className={`message message-${message.type}`} role="status">
             {message.text}
           </p>
         ) : null}

@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import DramaCard from '../components/DramaCard.jsx'
 import ErrorNotice from '../components/ErrorNotice.jsx'
+import StatusMessage from '../components/StatusMessage.jsx'
+import useSkeletonExit from '../utils/useSkeletonExit.js'
+import useStaggerReady from '../utils/useStaggerReady.js'
+import { announceStatus } from '../utils/announcer.js'
+import { clearSearchState, readSearchState, writeSearchState } from '../utils/navigationState.js'
 import contentService from '../services/contentService.js'
 import calendarService from '../services/calendarService.js'
 import ruleService from '../services/ruleService.js'
@@ -13,13 +18,18 @@ import { formatEpisodeLabel, formatTime } from '../utils/format.js'
 /** 首页：300ms 防抖搜索 +「继续观看 / 我在追」+ 加载 / 空 / 错误 / 降级提示。 */
 export default function HomePage() {
   const navigate = useNavigate()
-  const [input, setInput] = useState('')
-  const [query, setQuery] = useState('')
-  const [items, setItems] = useState([])
-  const [warnings, setWarnings] = useState([])
+
+  // keyed 路由切换会卸载首页：从 sessionStorage 恢复输入词、结果集与提示，避免返首页丢搜索。
+  const restored = useMemo(() => readSearchState(), [])
+  const [input, setInput] = useState(() => (typeof restored.input === 'string' ? restored.input : ''))
+  const [query, setQuery] = useState(() => (typeof restored.query === 'string' ? restored.query : ''))
+  const [items, setItems] = useState(() => (Array.isArray(restored.items) ? restored.items : []))
+  const [warnings, setWarnings] = useState(() => (Array.isArray(restored.warnings) ? restored.warnings : []))
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [hasSearched, setHasSearched] = useState(false)
+  const [error, setError] = useState(() => (typeof restored.error === 'string' ? restored.error : ''))
+  const [errorHref, setErrorHref] = useState(() => (typeof restored.errorHref === 'string' ? restored.errorHref : ''))
+  const [searchDegraded, setSearchDegraded] = useState(() => Boolean(restored.searchDegraded))
+  const [hasSearched, setHasSearched] = useState(() => Boolean(restored.hasSearched))
   const [localNotice, setLocalNotice] = useState('')
   const [following, setFollowing] = useState(() => progressService.listFollowing())
   const [recent, setRecent] = useState(() => progressService.listRecent(12))
@@ -27,7 +37,18 @@ export default function HomePage() {
   const [rememberProgress, setRememberProgress] = useState(() => settingsService.isRememberProgress())
 
   const requestSeq = useRef(0)
-  const lastQuery = useRef('')
+  // 恢复的查询词视为已执行过，避免首页重挂载时重复请求同一批结果。
+  const lastQuery = useRef(typeof restored.query === 'string' ? restored.query : '')
+  const searchInputRef = useRef(null)
+
+  /** 搜索状态持久化：与 keyed route-view 同批交付，离开再返回时原样恢复。 */
+  useEffect(() => {
+    if (!hasSearched) {
+      clearSearchState()
+      return
+    }
+    writeSearchState({ input, query, items, warnings, hasSearched, error, errorHref, searchDegraded })
+  }, [input, query, items, warnings, hasSearched, error, errorHref, searchDegraded])
 
   /** 输入停止 300ms 后才更新查询词，避免每敲一个字就请求一次。 */
   useEffect(() => {
@@ -66,15 +87,19 @@ export default function HomePage() {
     const seq = ++requestSeq.current
     setLoading(true)
     setError('')
+    setErrorHref('')
     setWarnings([])
+    setSearchDegraded(false)
     setHasSearched(true)
 
     try {
       const rules = ruleService.list().filter((rule) => rule && rule.enabled !== false)
       if (rules.length === 0) {
+        // 「没有可用规则」是阻断错误：清空结果并给出前往规则页的 CTA。
         if (seq === requestSeq.current) {
           setItems([])
           setError('请先到「规则」页导入并启用一条规则，再开始搜索。')
+          setErrorHref('/rules')
         }
         return
       }
@@ -82,11 +107,23 @@ export default function HomePage() {
       if (seq !== requestSeq.current) {
         return
       }
-      setItems(results)
+      /*
+       * contentService.search 用 Promise.allSettled，把单条 API 失败吞成 warnings，
+       * 所有规则都失败时 resolve 成空数组 + allFailed=true。此时成功分支不能清空旧结果：
+       * 保留旧结果（渲染为 .is-stale）并显示错误条，降级为 partial-warning。
+       * 部分规则失败（allFailed=false）仍按正常结果更新，走 partial-warning 保留结果。
+       * 「规则为空」分支的 setItems([]) 是另一种语义，不在此列。
+       */
+      const allFailed = Boolean(results.allFailed) && results.length === 0
+      setSearchDegraded(allFailed)
+      setItems((previous) =>
+        allFailed && Array.isArray(previous) && previous.length > 0 ? previous : results,
+      )
       setWarnings(Array.isArray(results.warnings) ? results.warnings : [])
     } catch (searchError) {
       if (seq === requestSeq.current) {
-        setItems([])
+        // 有数据时失败降级为 partial-warning：保留旧结果 + 错误条并存，不清空。
+        // 注意：上面「规则为空」分支的 setItems([]) 是另一种语义，保持不变。
         setError(searchError.message || '搜索失败，请稍后重试。')
       }
     } finally {
@@ -104,6 +141,8 @@ export default function HomePage() {
       setItems([])
       setWarnings([])
       setError('')
+      setErrorHref('')
+      setSearchDegraded(false)
       setLoading(false)
       setHasSearched(false)
       return
@@ -123,15 +162,15 @@ export default function HomePage() {
     runSearch(text, true)
   }
 
-  /** 打开详情：把剧和规则 id 放进路由 state，刷新时由本地缓存兜底。 */
-  function handleOpenDrama(drama) {
+  /** 打开详情：稳定引用交给 memo 的 DramaCard，避免每次 render 都失效。 */
+  const handleOpenDrama = useCallback((drama) => {
     navigate(`/detail/${encodeURIComponent(drama.id)}`, {
-      state: { drama, ruleId: drama.ruleId },
+      state: { drama, ruleId: drama.ruleId, from: 'search' },
     })
-  }
+  }, [navigate])
 
   /** 从「我在追」进入详情：优先用标记时存的信息，缺的从搜索缓存补。 */
-  function handleOpenFollowing(item) {
+  const handleOpenFollowing = useCallback((item) => {
     const cached = contentService.getCachedDrama(item.dramaId)
     const drama = {
       ...(cached || {}),
@@ -143,7 +182,7 @@ export default function HomePage() {
     navigate(`/detail/${encodeURIComponent(item.dramaId)}`, {
       state: { drama, ruleId: item.ruleId || (cached && cached.ruleId) || '' },
     })
-  }
+  }, [navigate])
 
   /**
    * 继续观看：带着播放上下文直达播放器。
@@ -196,7 +235,63 @@ export default function HomePage() {
   }
 
   const recentMap = useMemo(() => new Map(recent.map((item) => [item.dramaId, item])), [recent])
+
+  // following 组装对象 previously 在 render 里新建，会让 memo 的 DramaCard 每次重渲染。
+  const followingCards = useMemo(
+    () => following.map((item) => {
+      const cached = contentService.getCachedDrama(item.dramaId)
+      const progress = recentMap.get(item.dramaId) || null
+      return {
+        key: item.dramaId,
+        progress,
+        drama: {
+          ...(cached || {}),
+          id: item.dramaId,
+          title: item.title || (cached && cached.title) || '未命名剧集',
+          coverUrl: item.coverUrl || (cached && cached.coverUrl) || '',
+          year: item.year || (cached && cached.year) || 0,
+          region: item.region || (cached && cached.region) || '',
+          version: item.version || (cached && cached.version) || '',
+          updateStatus: item.updateStatus || (cached && cached.updateStatus) || '',
+          ruleId: item.ruleId || (cached && cached.ruleId) || '',
+        },
+      }
+    }),
+    [following, recentMap],
+  )
+
+  const { skeletonVisible, skeletonLeaving } = useSkeletonExit(loading)
+  const resultsStagger = useStaggerReady(items.length)
+  const followingStagger = useStaggerReady(followingCards.length)
+  const continueStagger = useStaggerReady(recent.length)
   const showLibrary = query === ''
+
+  // 查询完成后播报结果数，读屏用户不必靠动画判断搜索是否结束。
+  useEffect(() => {
+    if (!hasSearched || loading || error || searchDegraded) {
+      return
+    }
+    if (items.length > 0) {
+      announceStatus(`找到 ${items.length} 部剧。`)
+    } else {
+      announceStatus('没有找到相关剧集。')
+    }
+  }, [hasSearched, loading, error, searchDegraded, items.length])
+
+  // 整体失败时单独播报降级状态（polite），不占用唯一的 assertive 通道。
+  useEffect(() => {
+    if (searchDegraded) {
+      announceStatus('搜索未完成，已保留上次结果，请稍后重试。')
+    }
+  }, [searchDegraded])
+
+  /** 次级操作「换个关键词」：聚焦搜索框，不改路由。 */
+  function focusSearch() {
+    if (searchInputRef.current && typeof searchInputRef.current.focus === 'function') {
+      searchInputRef.current.focus({ preventScroll: true })
+      searchInputRef.current.select()
+    }
+  }
 
   return (
     <div className="page home-page">
@@ -211,6 +306,7 @@ export default function HomePage() {
             <path d="M10.5 3a7.5 7.5 0 1 0 4.55 13.46l4.24 4.25 1.42-1.42-4.25-4.24A7.5 7.5 0 0 0 10.5 3Zm0 2a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11Z" />
           </svg>
           <input
+            ref={searchInputRef}
             className="search-input"
             type="search"
             value={input}
@@ -225,11 +321,28 @@ export default function HomePage() {
         </button>
       </form>
 
-      {localNotice ? <p className="message message-info" role="status">{localNotice}</p> : null}
+      {error ? (
+        <ErrorNotice
+          message={error}
+          onRetry={errorHref ? null : handleRetry}
+          to={errorHref || undefined}
+          toLabel="前往规则页"
+          autoFocus
+        />
+      ) : null}
 
-      {error ? <ErrorNotice message={error} onRetry={handleRetry} /> : null}
+      {!error && localNotice ? (
+        <StatusMessage variant="info" description={localNotice} autoDismiss />
+      ) : null}
 
-      {warnings.length > 0 ? (
+      {!error && searchDegraded ? (
+        <StatusMessage
+          variant="warning"
+          title={items.length > 0 ? '搜索未完成，以下显示上次结果' : '搜索未完成'}
+          description={warnings.length > 0 ? warnings.join('；') : '搜索服务暂时不可用，请稍后重试。'}
+          primary={{ label: '重试搜索', onClick: handleRetry }}
+        />
+      ) : !error && warnings.length > 0 ? (
         <div className="warning-list" role="status">
           {warnings.map((warning) => (
             <p className="warning-item" key={warning}>{warning}</p>
@@ -246,7 +359,7 @@ export default function HomePage() {
             </span>
           </div>
           {recent.length > 0 ? (
-            <div className="continue-grid">
+            <div className={`continue-grid${continueStagger ? ' stagger-list' : ''}${recent.length > 30 ? ' long-list' : ''}`}>
               {recent.map((entry) => (
                 <button
                   type="button"
@@ -279,10 +392,13 @@ export default function HomePage() {
               ))}
             </div>
           ) : (
-            <div className="empty-state empty-compact">
-              <p className="empty-title">还没有观看记录</p>
-              <p>看一集之后，这里会帮你记住看到哪里，随时一键续看。</p>
-            </div>
+            <StatusMessage
+              variant="empty"
+              compact
+              title="还没有观看记录"
+              description="看一集之后，这里会帮你记住看到哪里，随时一键续看。"
+              primary={{ label: '去搜索', onClick: focusSearch }}
+            />
           )}
         </section>
       ) : null}
@@ -319,37 +435,25 @@ export default function HomePage() {
             <h2>我在追</h2>
             <span className="section-hint">{following.length > 0 ? `${following.length} 部剧` : '在详情页点「我在追」即可收藏'}</span>
           </div>
-          {following.length > 0 ? (
-            <div className="drama-grid">
-              {following.map((item) => {
-                const cached = contentService.getCachedDrama(item.dramaId)
-                const progress = recentMap.get(item.dramaId) || null
-                const drama = {
-                  ...(cached || {}),
-                  id: item.dramaId,
-                  title: item.title || (cached && cached.title) || '未命名剧集',
-                  coverUrl: item.coverUrl || (cached && cached.coverUrl) || '',
-                  year: item.year || (cached && cached.year) || 0,
-                  region: item.region || (cached && cached.region) || '',
-                  version: item.version || (cached && cached.version) || '',
-                  updateStatus: item.updateStatus || (cached && cached.updateStatus) || '',
-                  ruleId: item.ruleId || (cached && cached.ruleId) || '',
-                }
-                return (
-                  <DramaCard
-                    key={item.dramaId}
-                    drama={drama}
-                    progress={progress}
-                    onClick={handleOpenFollowing}
-                  />
-                )
-              })}
+          {followingCards.length > 0 ? (
+            <div className={`drama-grid${followingStagger ? ' stagger-list' : ''}${followingCards.length > 30 ? ' long-list' : ''}`}>
+              {followingCards.map((card) => (
+                <DramaCard
+                  key={card.key}
+                  drama={card.drama}
+                  progress={card.progress}
+                  onClick={handleOpenFollowing}
+                />
+              ))}
             </div>
           ) : (
-            <div className="empty-state empty-compact">
-              <p className="empty-title">还没有在追的剧</p>
-              <p>搜到剧后进入详情页，点一下「我在追」，它就会出现在这里。</p>
-            </div>
+            <StatusMessage
+              variant="empty"
+              compact
+              title="还没有在追的剧"
+              description="搜到剧后进入详情页，点一下「我在追」，它就会出现在这里。"
+              primary={{ label: '去搜索', onClick: focusSearch }}
+            />
           )}
         </section>
       ) : null}
@@ -363,10 +467,15 @@ export default function HomePage() {
         </div>
       ) : null}
 
-      {loading ? (
+      {/* 搜索中保留上一次结果（opacity .6），骨架与真实卡片同规格，aria-busy 明确加载态 */}
+      {skeletonVisible ? (
         <div className="drama-grid" aria-busy="true">
           {Array.from({ length: 6 }, (_, index) => (
-            <div className="skeleton-card" key={index}>
+            <div
+              className={`skeleton-card${skeletonLeaving ? ' is-leaving' : ''}`}
+              key={index}
+              aria-hidden="true"
+            >
               <div className="skeleton-cover skeleton-shimmer" />
               <div className="skeleton-line skeleton-shimmer" />
               <div className="skeleton-line skeleton-line-short skeleton-shimmer" />
@@ -375,27 +484,46 @@ export default function HomePage() {
         </div>
       ) : null}
 
-      {!loading && items.length > 0 ? (
-        <div className="drama-grid">
+      {loading && items.length > 0 ? (
+        <div className="drama-grid is-stale" aria-hidden="true">
           {items.map((drama) => (
             <DramaCard key={drama.id} drama={drama} onClick={handleOpenDrama} />
           ))}
         </div>
       ) : null}
 
-      {!loading && hasSearched && !error && items.length === 0 ? (
-        <div className="empty-state">
-          <p className="empty-title">没有找到相关剧集，请检查规则</p>
-          <p>可以换个关键词试试，或者到「规则」页确认规则已启用、选择器仍然有效。</p>
+      {!loading && items.length > 0 ? (
+        <div
+          className={`drama-grid${searchDegraded ? ' is-stale' : ''}${resultsStagger && !searchDegraded ? ' stagger-list' : ''}${items.length > 30 ? ' long-list' : ''}`}
+        >
+          {items.map((drama) => (
+            <DramaCard key={drama.id} drama={drama} onClick={handleOpenDrama} />
+          ))}
         </div>
       ) : null}
 
+      {!loading && hasSearched && !error && !searchDegraded && items.length === 0 ? (
+        <StatusMessage
+          variant="empty"
+          title={`没有找到《${query}》相关剧集`}
+          description="可能是关键词不匹配，或规则已停用、选择器失效。"
+          primary={{ label: '检查规则', to: '/rules' }}
+          secondary={{ label: '换个关键词', onClick: focusSearch }}
+          autoFocus
+        />
+      ) : null}
+
       {!hasSearched && showLibrary && following.length === 0 && recent.length === 0 ? (
-        <div className="empty-state home-guide">
-          <p className="empty-title">从一条规则开始</p>
-          <p>先到「规则」页载入示例规则，再改成你自己的站点；回到这里输入剧名即可搜索。</p>
+        <StatusMessage
+          variant="empty"
+          className="home-guide"
+          title="从一条规则开始"
+          description="先到「规则」页载入示例规则，再改成你自己的站点；回到这里输入剧名即可搜索。"
+          primary={{ label: '前往规则页', to: '/rules' }}
+          autoFocus
+        >
           <p className="guide-note">本应用不内置任何站点或片源。</p>
-        </div>
+        </StatusMessage>
       ) : null}
     </div>
   )

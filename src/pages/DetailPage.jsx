@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import ErrorNotice from '../components/ErrorNotice.jsx'
+import StatusMessage from '../components/StatusMessage.jsx'
+import useSkeletonExit from '../utils/useSkeletonExit.js'
+import useStaggerReady from '../utils/useStaggerReady.js'
+import { announceStatus } from '../utils/announcer.js'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
@@ -16,6 +20,14 @@ export default function DetailPage() {
   const location = useLocation()
   const navigate = useNavigate()
   const passed = location.state || {}
+  const fromSearch = Boolean(passed.from === 'search')
+  const backLink = fromSearch ? (
+    <button type="button" className="btn btn-ghost back-link" onClick={() => navigate(-1)}>
+      ← 返回搜索结果
+    </button>
+  ) : (
+    <Link className="btn btn-ghost back-link" to="/">← 返回首页</Link>
+  )
 
   const initialDrama = passed.drama || contentService.getCachedDrama(id) || null
   const initialRule =
@@ -36,10 +48,15 @@ export default function DetailPage() {
   const [following, setFollowing] = useState(() => progressService.isFollowing(dramaId))
 
   const seasonInitialized = useRef(false)
+  const tabRefs = useRef([])
+  const { skeletonVisible, skeletonLeaving } = useSkeletonExit(loading)
 
   const ruleId = rule ? rule.id : ''
   const seasons = drama && Array.isArray(drama.seasons) ? drama.seasons : []
   const currentSeason = seasons.find((season) => season.index === activeSeason) || seasons[0] || null
+  const episodeStagger = useStaggerReady(
+    currentSeason && Array.isArray(currentSeason.episodes) ? currentSeason.episodes.length : 0,
+  )
 
   // 播放器返回 / 其它标签页改动后刷新本地状态，保证角标和追剧按钮不滞后。
   useEffect(() => {
@@ -126,7 +143,9 @@ export default function DetailPage() {
         ruleId,
       })
       setFollowing(next)
-      setNotice(next ? '已加入「我在追」，首页可见。' : '已取消「我在追」。')
+      const nextNotice = next ? '已加入「我在追」，首页可见。' : '已取消「我在追」。'
+      setNotice(nextNotice)
+      announceStatus(nextNotice)
     } catch (storageError) {
       setNotice(storageError.message || '操作失败，请重试。')
     }
@@ -142,7 +161,30 @@ export default function DetailPage() {
     contentService.savePlaybackContext(context)
     navigate(`/play/${encodeURIComponent(dramaId)}/${seasonIndex}/${episode.index}`, {
       state: context,
+      // 连看 N 集后按一次返回直达详情/首页，避免历史里堆 N 个播放页
+      replace: true,
     })
+  }
+
+  /** 季 Tab 的完整键盘模式：方向键 / Home / End 切换并把焦点跟随移动。 */
+  function handleTabKeyDown(event, index) {
+    let nextIndex = index
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (index + 1) % seasons.length
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + seasons.length) % seasons.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = seasons.length - 1
+    } else {
+      return
+    }
+    event.preventDefault()
+    setActiveSeason(seasons[nextIndex].index)
+    if (tabRefs.current[nextIndex]) {
+      tabRefs.current[nextIndex].focus({ preventScroll: true })
+    }
   }
 
   const meta = useMemo(() => {
@@ -166,18 +208,21 @@ export default function DetailPage() {
   if (!drama) {
     return (
       <div className="page detail-page">
-        <Link className="btn btn-ghost back-link" to="/">← 返回首页</Link>
-        <div className="empty-state">
-          <p className="empty-title">没有找到这部剧的信息</p>
-          <p>搜索结果可能已过期，请回到首页重新搜索。</p>
-        </div>
+        {backLink}
+        <StatusMessage
+          variant="empty"
+          title="没有找到这部剧的信息"
+          description="搜索结果可能已过期，请回到首页重新搜索。"
+          primary={{ label: '返回首页', to: '/' }}
+          autoFocus
+        />
       </div>
     )
   }
 
   return (
     <div className="page detail-page">
-      <Link className="btn btn-ghost back-link" to="/">← 返回首页</Link>
+      {backLink}
 
       <section className="detail-hero panel">
         <div className="detail-cover">
@@ -227,49 +272,78 @@ export default function DetailPage() {
               </button>
             </div>
           ) : null}
-          {notice ? <p className="message message-info inline-notice" role="status">{notice}</p> : null}
+          {notice ? <StatusMessage variant="info" className="inline-notice" description={notice} autoDismiss /> : null}
         </div>
       </section>
 
       {error ? (
-        <ErrorNotice message={error} onRetry={() => setReloadToken((value) => value + 1)} />
+        <ErrorNotice
+          message={error}
+          onRetry={() => setReloadToken((value) => value + 1)}
+          retryLabel="重试加载"
+          to="/rules"
+          toLabel="前往规则页"
+          autoFocus
+        />
       ) : null}
 
       <section className="panel episodes-panel">
         <h2>分集列表</h2>
         {!rule ? (
-          <p className="message message-error">没有找到对应规则，请到「规则」页导入并启用规则。</p>
+          <StatusMessage
+            variant="warning"
+            description="没有找到对应规则，请到「规则」页导入并启用规则。"
+            primary={{ label: '前往规则页', to: '/rules' }}
+          />
         ) : null}
 
         {seasons.length > 0 ? (
           <div className="season-tabs" role="tablist" aria-label="选择季">
-            {seasons.map((season) => (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={currentSeason && currentSeason.index === season.index}
-                className={`season-tab${currentSeason && currentSeason.index === season.index ? ' is-active' : ''}`}
-                key={season.index}
-                onClick={() => setActiveSeason(season.index)}
-              >
-                {season.title || `第 ${season.index} 季`}
-                <span className="tab-count">{Array.isArray(season.episodes) ? season.episodes.length : 0}</span>
-              </button>
-            ))}
+            {seasons.map((season, index) => {
+              const active = Boolean(currentSeason && currentSeason.index === season.index)
+              return (
+                <button
+                  ref={(node) => { tabRefs.current[index] = node }}
+                  type="button"
+                  role="tab"
+                  id={`season-tab-${season.index}`}
+                  aria-controls="episode-panel"
+                  aria-selected={active}
+                  tabIndex={active ? 0 : -1}
+                  className={`season-tab${active ? ' is-active' : ''}`}
+                  key={season.index}
+                  onClick={() => setActiveSeason(season.index)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+                >
+                  {season.title || `第 ${season.index} 季`}
+                  <span className="tab-count">{Array.isArray(season.episodes) ? season.episodes.length : 0}</span>
+                </button>
+              )
+            })}
           </div>
         ) : null}
 
-        {loading ? (
+        <div
+          id="episode-panel"
+          role="tabpanel"
+          aria-labelledby={currentSeason ? `season-tab-${currentSeason.index}` : undefined}
+          tabIndex={0}
+        >
+        {skeletonVisible ? (
           <div className="episode-list" aria-busy="true">
             {Array.from({ length: 6 }, (_, index) => (
-              <div className="episode-skeleton skeleton-shimmer" key={index} />
+              <div
+                className={`episode-skeleton skeleton-shimmer${skeletonLeaving ? ' is-leaving' : ''}`}
+                key={index}
+                aria-hidden="true"
+              />
             ))}
           </div>
         ) : null}
 
-        {!loading && currentSeason ? (
+        {!skeletonVisible && currentSeason ? (
           currentSeason.episodes.length > 0 ? (
-            <ul className="episode-list">
+            <ul className={`episode-list${episodeStagger ? ' stagger-list' : ''}${(currentSeason.episodes || []).length > 30 ? ' long-list' : ''}`}>
               {currentSeason.episodes.map((episode) => {
                 const key = buildProgressKey(dramaId, currentSeason.index, episode.index)
                 const progress = progressMap.get(key) || null
@@ -305,12 +379,15 @@ export default function DetailPage() {
               })}
             </ul>
           ) : (
-            <div className="empty-state">
-              <p className="empty-title">暂无分集</p>
-              <p>可能页面结构变了，请到「规则」页检查 detail.episodes 选择器。</p>
-            </div>
+            <StatusMessage
+              variant="empty"
+              title="暂无分集"
+              description="可能页面结构变了，请到「规则」页检查 detail.episodes 选择器。"
+              primary={{ label: '检查规则', to: '/rules' }}
+            />
           )
         ) : null}
+        </div>
       </section>
     </div>
   )

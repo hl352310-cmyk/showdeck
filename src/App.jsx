@@ -1,8 +1,10 @@
-import React, { Component, useEffect, useState } from 'react'
-import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import React, { Component, useEffect, useRef, useState } from 'react'
+import { NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import OnboardingGuide from './components/OnboardingGuide.jsx'
+import RouteView from './components/RouteView.jsx'
 import { listTemplates } from './services/builtinTemplateService.js'
 import notificationService from './services/notificationService.js'
+import { announceError } from './utils/announcer.js'
 import HomePage from './pages/HomePage.jsx'
 import CalendarPage from './pages/CalendarPage.jsx'
 import DetailPage from './pages/DetailPage.jsx'
@@ -28,6 +30,8 @@ class AppErrorBoundary extends Component {
 
   componentDidCatch(error, info) {
     console.warn('页面渲染出错：', error, info)
+    // 兜底页用唯一的 assertive live region 播报，不额外放 role="alert"
+    announceError('页面暂时无法显示，你的规则和观看记录都还在，可以重新加载或返回首页重试。')
   }
 
   componentDidUpdate(previousProps) {
@@ -39,7 +43,7 @@ class AppErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="error-fallback" role="alert">
+        <div className="error-fallback" role="group" aria-label="页面暂时无法显示">
           <h1>页面暂时无法显示</h1>
           <p>可能是本地数据损坏或网络异常。你的规则和观看记录都还在，可以重新加载或返回首页重试。</p>
           <div className="error-actions is-centered">
@@ -69,6 +73,13 @@ const NAV_ITEMS = [
 
 export default function App() {
   const location = useLocation()
+  const navigationType = useNavigationType()
+  // RRD 首次加载也返回 POP；首屏应按 PUSH 处理（带位移入场、滚顶），只有真正的后退才纯淡入。
+  const initialNavRef = useRef(true)
+  const effectiveNavType = initialNavRef.current ? 'PUSH' : navigationType
+  useEffect(() => {
+    initialNavRef.current = false
+  }, [])
 
   // 首次启动引导：只对没有任何本地数据的大白用户展示一次。
   // 模板读取是同步的静态数据，量很小，不会阻塞首屏交互。
@@ -105,7 +116,11 @@ export default function App() {
   }, [])
 
   return (
-    <AppErrorBoundary routeKey={location.pathname}>
+    <>
+      {/* 全站两块隐藏 live region：放在错误边界之外，兜底页触发时依然可播报 */}
+      <div id="app-live-polite" className="sr-only" aria-live="polite" aria-atomic="true" />
+      <div id="app-live-assertive" className="sr-only" role="alert" aria-live="assertive" aria-atomic="true" />
+      <AppErrorBoundary routeKey={location.pathname}>
       <div className="app-shell">
         <header className="app-header">
           <div className="app-brand">
@@ -116,6 +131,11 @@ export default function App() {
         </header>
 
         <main className="app-main">
+          <RouteView
+            key={location.pathname}
+            pathname={location.pathname}
+            navigationType={effectiveNavType}
+          >
           <Routes location={location}>
             <Route path="/" element={<HomePage />} />
             <Route path="/calendar" element={<CalendarPage />} />
@@ -135,6 +155,7 @@ export default function App() {
               }
             />
           </Routes>
+          </RouteView>
         </main>
 
         <nav className="bottom-nav" aria-label="底部导航">
@@ -158,6 +179,7 @@ export default function App() {
           onDone={() => setShowOnboarding(false)}
         />
       ) : null}
-    </AppErrorBoundary>
+      </AppErrorBoundary>
+    </>
   )
 }
