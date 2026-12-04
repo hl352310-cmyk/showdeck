@@ -39,7 +39,7 @@ function DramaCard({ drama, onClick, progress = null }) {
           />
         ) : (
           <div className="drama-card-placeholder" aria-hidden="true">
-            <span>{drama.title.slice(0, 1)}</span>
+            <span>{String(drama.title || '剧').slice(0, 1)}</span>
           </div>
         )}
         {watched ? <span className="drama-card-watched">✓ 已看</span> : null}

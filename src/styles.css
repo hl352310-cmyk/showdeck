@@ -346,6 +346,16 @@ a {
   cursor: not-allowed;
 }
 
+/* 键盘焦点：两套主题下都清晰可见 */
+.btn:focus-visible,
+.nav-item:focus-visible,
+.season-tab:focus-visible,
+.drama-card:focus-visible,
+.continue-card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .btn-primary {
   color: #fff;
   background: linear-gradient(135deg, var(--color-primary), #6d5ce6);
@@ -400,13 +410,9 @@ a {
 }
 
 .btn-following:hover:not(:disabled) {
-  color: var(--color-success);
+  color: var(--color-bg);
   background: var(--color-success);
   border-color: transparent;
-}
-
-.btn-following:hover:not(:disabled) {
-  color: #0d0f14;
 }
 
 /* 提示消息 ---------------------------------------------------------- */
@@ -439,6 +445,18 @@ a {
   gap: 12px;
   margin: 0 0 16px;
   border: 1px solid var(--color-danger);
+}
+
+.error-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.error-actions.is-centered {
+  justify-content: center;
 }
 
 .inline-notice {
@@ -920,7 +938,8 @@ a {
   justify-content: center;
   gap: 12px;
   height: 100%;
-  color: var(--color-text-muted);
+  /* 播放器舞台固定为深色，浅色主题下也要保证文字对比度 */
+  color: #c9cede;
 }
 
 .player-controls {

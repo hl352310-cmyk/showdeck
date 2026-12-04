@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import DramaCard from '../components/DramaCard.jsx'
+import ErrorNotice from '../components/ErrorNotice.jsx'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
@@ -223,12 +224,7 @@ export default function HomePage() {
 
       {localNotice ? <p className="message message-info" role="status">{localNotice}</p> : null}
 
-      {error ? (
-        <div className="message message-error error-banner" role="alert">
-          <span>{error}</span>
-          <button type="button" className="btn btn-small btn-ghost" onClick={handleRetry}>重试</button>
-        </div>
-      ) : null}
+      {error ? <ErrorNotice message={error} onRetry={handleRetry} /> : null}
 
       {warnings.length > 0 ? (
         <div className="warning-list" role="status">

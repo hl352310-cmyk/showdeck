@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import ErrorNotice from '../components/ErrorNotice.jsx'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
@@ -231,12 +232,7 @@ export default function DetailPage() {
       </section>
 
       {error ? (
-        <div className="message message-error error-banner" role="alert">
-          <span>{error}</span>
-          <button type="button" className="btn btn-small btn-ghost" onClick={() => setReloadToken((value) => value + 1)}>
-            重试
-          </button>
-        </div>
+        <ErrorNotice message={error} onRetry={() => setReloadToken((value) => value + 1)} />
       ) : null}
 
       <section className="panel episodes-panel">

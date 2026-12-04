@@ -12,15 +12,37 @@ function generateRuleId() {
   return `rule_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
 
-/** 从本地读取规则列表，永远返回数组。 */
+/**
+ * 从本地读取规则列表，永远返回数组。
+ * 损坏的条目直接跳过（其余规则照常可用），避免一条坏数据把页面带崩。
+ */
 function readRules() {
   const rules = storage.get(STORAGE_KEYS.RULES, [])
-  return Array.isArray(rules) ? rules : []
+  if (!Array.isArray(rules)) {
+    return []
+  }
+  return rules
+    .filter((rule) => {
+      const valid = rule !== null && typeof rule === 'object' && !Array.isArray(rule) &&
+        typeof rule.id === 'string' && rule.id !== ''
+      if (!valid) {
+        console.warn('已跳过一条损坏的本地规则，其余规则不受影响。')
+      }
+      return valid
+    })
+    .map((rule) => ({
+      ...rule,
+      name: typeof rule.name === 'string' ? rule.name : '未命名规则',
+      siteUrl: typeof rule.siteUrl === 'string' ? rule.siteUrl : '',
+    }))
 }
 
-/** 把规则列表写回本地。 */
+/** 把规则列表写回本地；存储不可用时抛出中文错误，交给页面提示。 */
 function writeRules(rules) {
-  return storage.set(STORAGE_KEYS.RULES, rules)
+  if (!storage.set(STORAGE_KEYS.RULES, rules)) {
+    throw new Error('规则保存失败，请检查浏览器存储设置后重试。')
+  }
+  return true
 }
 
 /** 用默认字段补齐用户粘贴的 JSON，缺哪组选择器就补哪组。 */

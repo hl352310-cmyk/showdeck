@@ -1,15 +1,15 @@
 import React, { Component, useEffect } from 'react'
-import { NavLink, Route, Routes } from 'react-router-dom'
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import HomePage from './pages/HomePage.jsx'
 import DetailPage from './pages/DetailPage.jsx'
 import PlayerPage from './pages/PlayerPage.jsx'
 import RulesPage from './pages/RulesPage.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
-import storage from './services/storage.js'
-import { STORAGE_KEYS } from './models/schemas.js'
+import settingsService from './services/settingsService.js'
 
 /**
  * 全局错误兜底：任何页面渲染出错都显示中文提示，绝不留白屏。
+ * 路由切换时自动复位，避免一次报错把后续所有页面都挡住。
  */
 class AppErrorBoundary extends Component {
   constructor(props) {
@@ -18,6 +18,7 @@ class AppErrorBoundary extends Component {
   }
 
   static getDerivedStateFromError() {
+    // 只展示固定中文文案，不把可能带英文的底层错误抛给用户。
     return { hasError: true }
   }
 
@@ -25,19 +26,28 @@ class AppErrorBoundary extends Component {
     console.warn('页面渲染出错：', error, info)
   }
 
+  componentDidUpdate(previousProps) {
+    if (this.state.hasError && previousProps.routeKey !== this.props.routeKey) {
+      this.setState({ hasError: false })
+    }
+  }
+
   render() {
     if (this.state.hasError) {
       return (
-        <div className="error-fallback">
-          <h1>页面加载失败</h1>
-          <p>别担心，你的本地数据还在。可以点下面的按钮重新加载。</p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => window.location.reload()}
-          >
-            重新加载
-          </button>
+        <div className="error-fallback" role="alert">
+          <h1>页面暂时无法显示</h1>
+          <p>可能是本地数据损坏或网络异常。你的规则和观看记录都还在，可以重新加载或返回首页重试。</p>
+          <div className="error-actions is-centered">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => window.location.reload()}
+            >
+              重新加载
+            </button>
+            <a className="btn btn-secondary" href="/">返回首页</a>
+          </div>
         </div>
       )
     }
@@ -53,19 +63,30 @@ const NAV_ITEMS = [
 ]
 
 export default function App() {
-  // 深色是默认主题；设置页以后可切换，这里先读取本地值。
+  const location = useLocation()
+
+  // 深色是默认主题；页面加载与本地设置变化时都同步到根节点。
   useEffect(() => {
-    try {
-      const settings = storage.get(STORAGE_KEYS.SETTINGS, { theme: 'dark' })
-      const theme = settings && settings.theme === 'light' ? 'light' : 'dark'
-      document.documentElement.dataset.theme = theme
-    } catch (error) {
-      document.documentElement.dataset.theme = 'dark'
+    function applyTheme() {
+      try {
+        const settings = settingsService.getSettings()
+        document.documentElement.dataset.theme = settings.theme === 'light' ? 'light' : 'dark'
+      } catch (error) {
+        document.documentElement.dataset.theme = 'dark'
+      }
+    }
+
+    applyTheme()
+    window.addEventListener('storage', applyTheme)
+    window.addEventListener('focus', applyTheme)
+    return () => {
+      window.removeEventListener('storage', applyTheme)
+      window.removeEventListener('focus', applyTheme)
     }
   }, [])
 
   return (
-    <AppErrorBoundary>
+    <AppErrorBoundary routeKey={location.pathname}>
       <div className="app-shell">
         <header className="app-header">
           <div className="app-brand">
@@ -76,7 +97,7 @@ export default function App() {
         </header>
 
         <main className="app-main">
-          <Routes>
+          <Routes location={location}>
             <Route path="/" element={<HomePage />} />
             <Route path="/rules" element={<RulesPage />} />
             <Route path="/settings" element={<SettingsPage />} />

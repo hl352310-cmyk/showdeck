@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import ErrorNotice from '../components/ErrorNotice.jsx'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
@@ -319,10 +320,11 @@ export default function PlayerPage() {
       </div>
 
       {error ? (
-        <div className="message message-error error-banner" role="alert">
-          <span>{error}</span>
-          <Link className="btn btn-small btn-ghost" to={`/detail/${encodeURIComponent(dramaId)}`}>返回详情</Link>
-        </div>
+        <ErrorNotice
+          message={error}
+          to={`/detail/${encodeURIComponent(dramaId)}`}
+          toLabel="返回详情"
+        />
       ) : null}
       {notice && !error ? <p className="message message-info inline-notice" role="status">{notice}</p> : null}
 

@@ -2,10 +2,10 @@ import React, { useEffect, useState } from 'react'
 import { DISCLAIMER_TEXT } from '../models/schemas.js'
 import settingsService from '../services/settingsService.js'
 
-/** 设置页：记住播放进度开关 + 主题切换 + 免责声明。 */
+/** 设置页：记住播放进度开关 + 主题切换 + 常驻免责声明。 */
 export default function SettingsPage() {
   const [settings, setSettings] = useState(() => settingsService.getSettings())
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState({ type: 'info', text: '' })
 
   // 从别的页面返回时同步一次，避免开关显示滞后。
   useEffect(() => {
@@ -23,17 +23,18 @@ export default function SettingsPage() {
     try {
       const next = settingsService.updateSettings({ rememberProgress: !settings.rememberProgress })
       setSettings(next)
-      setMessage(
-        next.rememberProgress
+      setMessage({
+        type: 'success',
+        text: next.rememberProgress
           ? '已开启「记住播放进度」：退出、暂停或切集时会保存观看位置。'
           : '已关闭「记住播放进度」：之后不再保存，也不会续看。',
-      )
+      })
     } catch (error) {
-      setMessage(error.message || '设置保存失败，请重试。')
+      setMessage({ type: 'error', text: error.message || '设置保存失败，请重试。' })
     }
   }
 
-  /** 切换深浅主题，立即可见。 */
+  /** 切换深浅主题，立即可见；保存失败时回滚界面。 */
   function handleChangeTheme(theme) {
     if (theme === settings.theme) {
       return
@@ -42,9 +43,12 @@ export default function SettingsPage() {
       const next = settingsService.updateSettings({ theme })
       setSettings(next)
       applyTheme(next.theme)
-      setMessage(next.theme === 'dark' ? '已切换到深色主题。' : '已切换到浅色主题。')
+      setMessage({
+        type: 'success',
+        text: next.theme === 'dark' ? '已切换到深色主题。' : '已切换到浅色主题。',
+      })
     } catch (error) {
-      setMessage(error.message || '主题切换失败，请重试。')
+      setMessage({ type: 'error', text: error.message || '主题切换失败，请重试。' })
     }
   }
 
@@ -106,8 +110,13 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {message ? (
-        <p className="message message-info" role="status">{message}</p>
+      {message.text ? (
+        <p
+          className={`message message-${message.type}`}
+          role={message.type === 'error' ? 'alert' : 'status'}
+        >
+          {message.text}
+        </p>
       ) : null}
 
       <div className="disclaimer-banner" role="note">
