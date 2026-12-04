@@ -2589,6 +2589,7 @@ a {
 :root.theme-transitioning .player-controls,
 :root.theme-transitioning .player-popover,
 :root.theme-transitioning .player-subtitle-trigger,
+:root.theme-transitioning .player-danmaku-trigger,
 :root.theme-transitioning .player-external-trigger,
 :root.theme-transitioning .player-external-more,
 :root.theme-transitioning .player-track-option {
@@ -3039,5 +3040,212 @@ a {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- P1c：弹幕（用户自带，纯前端叠加层） ---------- */
+
+/* 叠加层铺满舞台，位于视频之上；不接收指针事件，点击仍落到 video */
+.player-danmaku-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  overflow: hidden;
+  color: var(--color-on-stage);
+  font-size: var(--danmaku-size, 20px);
+  font-weight: 600;
+  line-height: 1.25;
+  opacity: var(--danmaku-opacity, 0.85);
+  pointer-events: none;
+  text-shadow: 0 1px 2px var(--color-scrim);
+}
+
+.player-danmaku-item {
+  position: absolute;
+  left: 100%;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+/* 滚动：从舞台右缘外进入，向左穿过舞台后离开 */
+.player-danmaku-layer.area-scroll .player-danmaku-item {
+  animation: danmaku-scroll var(--danmaku-duration, 8s) linear var(--danmaku-delay, 0s) both;
+}
+
+/* 顶部 / 底部：居中淡入淡出，不横向滚动 */
+.player-danmaku-layer.area-top .player-danmaku-item,
+.player-danmaku-layer.area-bottom .player-danmaku-item {
+  left: 50%;
+  transform: translateX(-50%);
+  animation: danmaku-fade var(--danmaku-duration, 8s) linear var(--danmaku-delay, 0s) both;
+}
+
+/* 暂停时冻结动画；播放恢复后从原地继续，不重头滚动 */
+.player-danmaku-layer.is-paused .player-danmaku-item {
+  animation-play-state: paused;
+}
+
+@keyframes danmaku-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-100vw - 100%));
+  }
+}
+
+@keyframes danmaku-fade {
+  from {
+    opacity: 0;
+  }
+  10%,
+  85% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* 弹幕控件：与字幕 / 外部播放共用一个浮层骨架 */
+.player-danmaku {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.player-danmaku-trigger {
+  white-space: nowrap;
+}
+
+.player-danmaku-icon {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 16px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-xs);
+  font-size: var(--font-micro);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.player-danmaku .player-popover {
+  width: min(360px, calc(100vw - 48px));
+  max-height: min(70vh, 540px);
+  overflow-y: auto;
+}
+
+.player-danmaku-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.player-danmaku-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.player-danmaku-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.player-danmaku-field-wide {
+  grid-column: 1 / -1;
+}
+
+.player-danmaku-field label {
+  color: var(--color-text-muted);
+  font-size: var(--font-caption);
+}
+
+.player-danmaku-field input[type='range'] {
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--color-primary-solid);
+  cursor: pointer;
+}
+
+.player-danmaku-field .select-input,
+.player-danmaku-field .text-input {
+  min-width: 0;
+  min-height: 34px;
+  font-size: var(--font-note);
+}
+
+.player-danmaku-file-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.player-danmaku-status,
+.player-danmaku-source-status {
+  display: block;
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-subtle);
+  font-size: var(--font-caption);
+  line-height: 1.5;
+}
+
+.player-danmaku-source-status {
+  font-size: var(--font-micro);
+}
+
+.player-danmaku-trigger:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  /* 小屏向上展开：相对 .player-danmaku 绝对定位，不用 fixed，
+     绕开 .route-view 的 transform 创建 containing block 导致浮层钻到 app-header 底下的问题。
+     底边锚在触发按钮上方，配合内部滚动，既不被底栏裁切也不被应用栏遮挡。 */
+  .player-danmaku .player-popover {
+    position: absolute;
+    bottom: calc(100% + var(--space-2));
+    left: 0;
+    z-index: 20;
+    width: min(360px, calc(100vw - 48px));
+    max-height: min(56vh, 480px);
+    overflow-y: auto;
+  }
+
+  .player-danmaku-settings {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 全局兜底会把动画压到 0.01ms 导致弹幕消失，这里改为静止排布 */
+  .player-danmaku-layer {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: var(--space-1);
+    padding: var(--space-2);
+  }
+
+  .player-danmaku-item {
+    position: static !important;
+    left: auto;
+    top: auto;
+    bottom: auto;
+    white-space: normal;
+    transform: none !important;
+    animation: none !important;
   }
 }

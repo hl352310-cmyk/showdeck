@@ -4,11 +4,14 @@ import ErrorNotice from '../components/ErrorNotice.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
 import SubtitleControls from '../components/SubtitleControls.jsx'
 import ExternalPlayerControls from '../components/ExternalPlayerControls.jsx'
+import DanmakuControls from '../components/DanmakuControls.jsx'
+import DanmakuLayer from '../components/DanmakuLayer.jsx'
 import { announceStatus } from '../utils/announcer.js'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
 import subtitleService from '../services/subtitleService.js'
+import danmakuService from '../services/danmakuService.js'
 import { validateMediaUrl } from '../utils/mediaUrl.js'
 import { buildProgressKey } from '../models/schemas.js'
 import { flattenEpisodes } from '../utils/episodes.js'
@@ -117,6 +120,17 @@ export default function PlayerPage() {
   const [manualSubtitleUrls, setManualSubtitleUrls] = useState(() => subtitleService.listManualUrls())
   const [selectedSubtitleUrl, setSelectedSubtitleUrl] = useState('')
   const subtitleErrorNotifiedRef = useRef('')
+
+  // P1c 弹幕：用户自带，只在这里编排；安全校验与持久化都在 danmakuService。
+  const [danmakuSettings, setDanmakuSettings] = useState(() => danmakuService.getSettings())
+  const [danmakuSources, setDanmakuSources] = useState(() =>
+    danmakuService.listSources(dramaId, seasonNumber, episodeNumber),
+  )
+  const [danmakuItems, setDanmakuItems] = useState([])
+  const [danmakuStatuses, setDanmakuStatuses] = useState({})
+  // seek / 切集时递增，令弹幕层重置动画
+  const [danmakuEpoch, setDanmakuEpoch] = useState(0)
+  const danmakuLoadTokenRef = useRef(0)
 
   /** 规则 / 详情里的字幕字段 + 用户手动地址，合并成统一轨道列表。 */
   const subtitleInfo = useMemo(
@@ -587,6 +601,110 @@ export default function PlayerPage() {
     announceStatus(text)
   }
 
+  /** P1c：切集时重置弹幕，读取该集来源；本地内容取内存，远程地址按需读取。 */
+  useEffect(() => {
+    let active = true
+    const token = ++danmakuLoadTokenRef.current
+    setDanmakuItems([])
+    setDanmakuStatuses({})
+    setDanmakuEpoch((value) => value + 1)
+    setDanmakuSources(danmakuService.listSources(dramaId, seasonNumber, episodeNumber))
+    danmakuService
+      .loadEpisodeDanmaku(dramaId, seasonNumber, episodeNumber)
+      .then((result) => {
+        if (!active || token !== danmakuLoadTokenRef.current) {
+          return
+        }
+        setDanmakuItems(result.items)
+        setDanmakuStatuses(result.statuses)
+        setDanmakuSources(result.sources)
+      })
+      .catch(() => {
+        // 服务层已处理所有可预期错误；这里只保证异常不会让页面白屏。
+      })
+    return () => {
+      active = false
+    }
+  }, [progressKey])
+
+  /** P1c：汇总当前集弹幕，用 token 作废旧请求，避免切集后旧结果显示到新集。 */
+  function reloadDanmaku() {
+    const token = ++danmakuLoadTokenRef.current
+    danmakuService
+      .loadEpisodeDanmaku(dramaId, seasonNumber, episodeNumber)
+      .then((result) => {
+        if (token !== danmakuLoadTokenRef.current) {
+          return
+        }
+        setDanmakuItems(result.items)
+        setDanmakuStatuses(result.statuses)
+        setDanmakuSources(result.sources)
+        setDanmakuEpoch((value) => value + 1)
+      })
+      .catch(() => {
+        // 同上：解析失败由服务层返回中文提示，这里不打断播放。
+      })
+  }
+
+  /** P1c：弹幕开关，结果通过全局 polite live region 播报。 */
+  function handleDanmakuToggle(enabled) {
+    const result = danmakuService.saveSettings({ enabled })
+    if (!result.ok) {
+      announceStatus(result.message)
+      return
+    }
+    setDanmakuSettings(result.settings)
+    announceStatus(enabled ? '弹幕已开启。' : '弹幕已关闭。')
+  }
+
+  /** P1c：透明度 / 字号 / 区域 / 上限 / 屏蔽词，逐项即时生效并写盘。 */
+  function handleDanmakuSettings(patch) {
+    const result = danmakuService.saveSettings(patch)
+    if (!result.ok) {
+      announceStatus(result.message)
+      return
+    }
+    setDanmakuSettings(result.settings)
+  }
+
+  /** P1c：添加弹幕地址，服务层负责安全校验、去重与 10 条上限。 */
+  function handleAddDanmakuUrl(rawUrl) {
+    const result = danmakuService.addUrlSource(dramaId, seasonNumber, episodeNumber, rawUrl)
+    if (!result.ok) {
+      announceStatus(result.message)
+      return result
+    }
+    setDanmakuSources(result.sources)
+    announceStatus(result.message)
+    reloadDanmaku()
+    return result
+  }
+
+  /** P1c：导入本地弹幕文件，FileReader 与解析都在服务层，不发网络请求。 */
+  async function handleAddDanmakuFile(file) {
+    const result = await danmakuService.importLocalFile(dramaId, seasonNumber, episodeNumber, file)
+    if (!result.ok) {
+      announceStatus(result.message)
+      return result
+    }
+    setDanmakuSources(result.sources)
+    announceStatus(result.message)
+    reloadDanmaku()
+    return result
+  }
+
+  /** P1c：删除弹幕源；若是本地文件，同时释放内存内容。 */
+  function handleRemoveDanmakuSource(sourceId) {
+    const result = danmakuService.removeSource(dramaId, seasonNumber, episodeNumber, sourceId)
+    if (!result.ok) {
+      announceStatus(result.message)
+      return
+    }
+    setDanmakuSources(result.sources)
+    announceStatus(result.message)
+    reloadDanmaku()
+  }
+
   /** 外部播放器的中文结果提示。 */
   function handleExternalMessage(text) {
     setNotice({ text, fromStart: false })
@@ -687,6 +805,7 @@ export default function PlayerPage() {
                 setDuration(total)
               }}
               onPlay={() => setPlaying(true)}
+              onSeeked={() => setDanmakuEpoch((value) => value + 1)}
               onPause={() => {
                 setPlaying(false)
                 persistCurrent()
@@ -723,6 +842,14 @@ export default function PlayerPage() {
               )}
             </div>
           )}
+          {/* P1c：弹幕叠加层在视频上方，pointer-events:none，不影响原有播放交互 */}
+          <DanmakuLayer
+            items={danmakuItems}
+            settings={danmakuSettings}
+            playing={playing}
+            currentTime={currentTime}
+            epoch={danmakuEpoch}
+          />
         </div>
 
         <div className="player-controls panel">
@@ -848,6 +975,16 @@ export default function PlayerPage() {
               disabled={externalDisabled}
               disabledReason={externalDisabledReason}
               onMessage={handleExternalMessage}
+            />
+            <DanmakuControls
+              settings={danmakuSettings}
+              sources={danmakuSources}
+              sourceStatuses={danmakuStatuses}
+              onToggle={handleDanmakuToggle}
+              onSettingsChange={handleDanmakuSettings}
+              onAddUrl={handleAddDanmakuUrl}
+              onAddFile={handleAddDanmakuFile}
+              onRemoveSource={handleRemoveDanmakuSource}
             />
           </div>
           <div className="player-nav">
