@@ -22,7 +22,10 @@ export function getPermission() {
     return 'unsupported'
   }
   try {
-    return window.Notification.permission
+    const permission = window.Notification.permission
+    // 老浏览器用 prompt 表示「尚未选择」，与 default 是同一状态；
+    // 未知值也归一到 default，避免界面把待授权误报成「浏览器不支持」。
+    return permission === 'granted' || permission === 'denied' ? permission : 'default'
   } catch (error) {
     console.warn('读取通知权限失败：', error)
     return 'unsupported'

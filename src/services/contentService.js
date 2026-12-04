@@ -1,5 +1,6 @@
 import apiClient from '../api/client.js'
 import storage from './storage.js'
+import { validateMediaUrl } from '../utils/mediaUrl.js'
 
 /**
  * 内容服务：组合 ApiClient，负责搜索 / 详情 / 播放地址解析。
@@ -257,13 +258,21 @@ export async function getDetail(drama, rule) {
   return { ...drama, seasons }
 }
 
-/** 解析某一集的播放直链。集里若已带直链则直接用，省掉一次请求。 */
+/**
+ * 解析某一集的播放直链。集里若已带直链则直接用，省掉一次请求。
+ * 规则解析出的地址来自第三方页面，交给 video 元素前必须再做一次安全校验：
+ * 只接受公网 http(s) 直链，拒绝内网 / 本机 / 云元数据地址与脚本协议。
+ */
 export async function resolvePlayUrl(episode, rule) {
   if (!episode) {
     throw new Error('没有找到这一集，请返回详情页重试。')
   }
   if (typeof episode.playUrl === 'string' && episode.playUrl) {
-    return episode.playUrl
+    const checked = validateMediaUrl(episode.playUrl)
+    if (!checked.ok) {
+      throw new Error('这一集的播放地址不符合安全要求，已拒绝打开；请检查规则里的播放选择器。')
+    }
+    return checked.url
   }
   if (!episode.detailUrl) {
     throw new Error('这一集没有播放地址，请检查规则里的分集链接选择器。')
@@ -275,7 +284,11 @@ export async function resolvePlayUrl(episode, rule) {
   if (typeof playUrl !== 'string' || !playUrl) {
     throw new Error('没有找到可播放的视频地址，请检查规则里的播放选择器。')
   }
-  return playUrl
+  const checked = validateMediaUrl(playUrl)
+  if (!checked.ok) {
+    throw new Error('规则解析出的播放地址不符合安全要求，已拒绝打开；请检查规则里的播放选择器。')
+  }
+  return checked.url
 }
 
 /** 保存播放上下文，刷新播放器页面后仍能定位剧 / 规则 / 分集。 */

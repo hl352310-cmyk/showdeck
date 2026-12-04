@@ -19,11 +19,14 @@ export const EXTERNAL_PLAYERS = [
  * @param {string} videoUrl 已校验的视频直链
  * @param {'default'|'potplayer'|'vlc'} mode 打开方式
  * @param {string} subtitleUrl 可选的字幕直链（校验不通过则忽略）
- * @returns {string} 目标链接
+ * @returns {string} 目标链接；视频地址不安全时返回空串，绝不生成空协议链接
  */
 export function buildTargetUrl(videoUrl, mode, subtitleUrl = '') {
   const checkedVideo = validateMediaUrl(videoUrl)
-  const safeVideo = checkedVideo.ok ? checkedVideo.url : ''
+  if (!checkedVideo.ok) {
+    return ''
+  }
+  const safeVideo = checkedVideo.url
   const checkedSub = validateMediaUrl(subtitleUrl)
   const safeSub = checkedSub.ok ? checkedSub.url : ''
 

@@ -22,7 +22,8 @@ function readJson(key, fallback) {
       return fallback
     }
     const value = JSON.parse(raw)
-    return value && typeof value === 'object' ? value : fallback
+    // 只要普通对象：数组等异常形态不能当成搜索状态使用，否则页面会读到错误结构。
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : fallback
   } catch (error) {
     return fallback
   }
@@ -86,8 +87,11 @@ export function pageLabel(pathname) {
   if (pathname.startsWith('/calendar')) {
     return '日程页'
   }
-  if (pathname === '/rules/market') {
+  if (pathname.startsWith('/rules/market')) {
     return '规则仓库页'
+  }
+  if (pathname.startsWith('/rules/editor')) {
+    return '规则编辑器页'
   }
   if (pathname.startsWith('/rules')) {
     return '规则页'

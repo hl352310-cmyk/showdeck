@@ -188,7 +188,7 @@ drama_hub/
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | 运行 `tests/` 下全部用例（当前 **123** 个），输出通过 / 失败数量 |
+| `npm test` | 运行 `tests/` 下全部用例（当前 **277** 个），输出通过 / 失败数量 |
 | `npm run build` | 用 Vite 打包前端到 `dist/`，验证前端代码可正常构建 |
 
 `tests/` 下各测试文件的用途：
@@ -204,8 +204,22 @@ drama_hub/
 | `qaRuleMarketIndependent.test.js` | 规则仓库卡片状态分流与更新动作的独立回归 |
 | `ruleShareService.test.js` | 规则导出文件名清洗与 JSON 导出 |
 | `fetcher.test.js` | 抓取层 DNS 固定、SSRF 地址边界与中文解码（离线） |
-| `accessibility.test.js` | 剧集卡片读屏名称的字段顺序与脏数据容错 |
+| `accessibility.test.js` | 剧集卡片与「继续观看」卡片读屏名称的字段顺序、进度与脏数据容错 |
 | `announcer.test.js` | 无障碍播报器在后台标签页与连续播报下的行为 |
+| `repoService.test.js` | 规则仓库来源标识、manifest 解析、坏条目跳过与版本指纹稳定性 |
+| `metadataService.test.js` | 元数据标题归一化、封面装饰、缓存查找与离线降级（不发网络请求） |
+| `calendarService.test.js` | 追剧日程 CRUD、损坏数据跳过与未来 7 天更新计算 |
+| `progressService.test.js` | 观看进度键解析、续看定位、历史汇总、追剧开关与关闭记忆降级 |
+| `storage.test.js` | 本地存储前缀、损坏数据清理、配额失败与隐私模式降级 |
+| `settingsService.test.js` | 设置升级兼容、首次引导判断与可选 Token 边界 |
+| `danmakuService.test.js` | 弹幕设置归一化、屏蔽词过滤、JSON / XML 解析、排序限量与远程失败重试 |
+| `subtitleService.test.js` | 手动字幕地址去重上限、每集选择规范化与轨道合并降级 |
+| `playerShortcuts.test.js` | 播放器快捷键在按钮、输入框与读屏角色上的焦点让位 |
+| `builtinTemplateService.test.js` | 内置模板占位域名校验与只读复制、启用落盘不泄漏展示字段 |
+| `externalPlayerService.test.js` | 外部播放器深链的协议安全、字幕参数与打开失败降级 |
+| `playUrlSafety.test.js` | 播放直链入播放器前的公网地址校验与中文错误 |
+| `notificationService.test.js` | 通知授权状态归一化、每日去重与本地发送失败降级 |
+| `navigationState.test.js` | 滚动位置与搜索状态的隐私模式降级、切页读屏名称 |
 
 **测试完全离线**：全部用例只使用本地字符串、假数据和已安装的 cheerio，不访问任何站点、不发起网络请求、不采集任何数据，也不写入临时文件；抓取层测试临时设置的运行环境会在结束时恢复。
 
