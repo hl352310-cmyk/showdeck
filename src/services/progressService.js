@@ -14,6 +14,8 @@ import { buildProgressKey, nowIso, STORAGE_KEYS } from '../models/schemas.js'
  */
 
 const HISTORY_LIMIT = 20
+/** 追剧档案上限：每部剧自包含详情地址与季集，限量防止撑爆 localStorage。 */
+const FOLLOWING_LIMIT = 100
 
 /** 读取一个对象表（localStorage 里存的是 JSON 对象，数组/脏数据一律回退空表）。 */
 function readMap(key) {
@@ -207,7 +209,7 @@ function readFollowing() {
   const list = Array.isArray(value) ? value : []
   return list.map((item) => {
     if (typeof item === 'string') {
-      return { dramaId: item, title: '', coverUrl: '', year: 0, region: '', version: '', updateStatus: '', ruleId: '', followedAt: '' }
+      return { dramaId: item, title: '', coverUrl: '', year: 0, region: '', version: '', updateStatus: '', ruleId: '', detailUrl: '', seasons: [], followedAt: '' }
     }
     const raw = item !== null && typeof item === 'object' ? item : {}
     return {
@@ -219,6 +221,9 @@ function readFollowing() {
       version: typeof raw.version === 'string' ? raw.version : '',
       updateStatus: typeof raw.updateStatus === 'string' ? raw.updateStatus : '',
       ruleId: typeof raw.ruleId === 'string' ? raw.ruleId : '',
+      // 自包含档案：详情地址与季集随追剧标记一起保存，脱离搜索缓存也能打开。
+      detailUrl: typeof raw.detailUrl === 'string' ? raw.detailUrl : '',
+      seasons: Array.isArray(raw.seasons) ? raw.seasons : [],
       followedAt: typeof raw.followedAt === 'string' ? raw.followedAt : '',
     }
   }).filter((item) => item.dramaId)
@@ -255,12 +260,22 @@ export function markFollowing(dramaId, drama = {}) {
     version: meta.version || previous.version || '',
     updateStatus: meta.updateStatus || previous.updateStatus || '',
     ruleId: meta.ruleId || previous.ruleId || '',
+    // 详情地址与季集：优先用本次传入的，其次保留已存档案，避免重复标记时把档案清空。
+    detailUrl: meta.detailUrl || previous.detailUrl || '',
+    seasons: Array.isArray(meta.seasons) && meta.seasons.length > 0
+      ? meta.seasons
+      : (Array.isArray(previous.seasons) ? previous.seasons : []),
     followedAt: previous.followedAt || nowIso(),
   }
   if (index >= 0) {
     list[index] = entry
   } else {
     list.push(entry)
+  }
+  // 超出上限时丢弃最早追剧的档案（按 followedAt 升序），保留最近关注的。
+  if (list.length > FOLLOWING_LIMIT) {
+    list.sort((a, b) => String(a.followedAt).localeCompare(String(b.followedAt)))
+    list.splice(0, list.length - FOLLOWING_LIMIT)
   }
   if (!writeFollowing(list)) {
     throw new Error('追剧标记保存失败，请检查浏览器存储设置后重试。')
@@ -293,6 +308,15 @@ export function toggleFollowing(dramaId, drama = {}) {
     markFollowing(dramaId, drama)
   }
   return !wasFollowing
+}
+
+/** 读取单部剧的追剧档案（自包含详情地址与季集），未追或不存在返回 null。 */
+export function getFollowingArchive(dramaId) {
+  if (typeof dramaId !== 'string' || dramaId === '') {
+    return null
+  }
+  const entry = readFollowing().find((item) => item.dramaId === dramaId)
+  return entry ? { ...entry } : null
 }
 
 /** 全部在追的剧，按标记时间倒序。 */

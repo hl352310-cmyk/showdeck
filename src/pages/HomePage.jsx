@@ -205,18 +205,25 @@ export default function HomePage() {
     })
   }, [navigate])
 
-  /** 从「我在追」进入详情：优先用标记时存的信息，缺的从搜索缓存补。 */
+  /**
+   * 从「我在追」进入详情：优先用追剧档案里的自包含信息（含详情地址与季集），
+   * 搜索缓存只作补充。这样即使缓存被新搜索挤掉，追剧卡片也不会变成死链。
+   */
   const handleOpenFollowing = useCallback((item) => {
     const cached = contentService.getCachedDrama(item.dramaId)
+    const archive = progressService.getFollowingArchive(item.dramaId) || {}
     const drama = {
       ...(cached || {}),
       id: item.dramaId,
-      title: item.title || (cached && cached.title) || '未命名剧集',
-      coverUrl: item.coverUrl || (cached && cached.coverUrl) || '',
-      updateStatus: item.updateStatus || (cached && cached.updateStatus) || '',
+      title: archive.title || item.title || (cached && cached.title) || '未命名剧集',
+      coverUrl: archive.coverUrl || item.coverUrl || (cached && cached.coverUrl) || '',
+      updateStatus: archive.updateStatus || item.updateStatus || (cached && cached.updateStatus) || '',
+      detailUrl: archive.detailUrl || (cached && cached.detailUrl) || '',
+      seasons: (archive.seasons && archive.seasons.length ? archive.seasons : (cached && cached.seasons)) || [],
+      ruleId: archive.ruleId || item.ruleId || (cached && cached.ruleId) || '',
     }
     navigate(`/detail/${encodeURIComponent(item.dramaId)}`, {
-      state: { drama, ruleId: item.ruleId || (cached && cached.ruleId) || '' },
+      state: { drama, ruleId: drama.ruleId, from: 'following' },
     })
   }, [navigate])
 

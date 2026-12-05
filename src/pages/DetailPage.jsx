@@ -153,7 +153,14 @@ export default function DetailPage() {
         if (!active) {
           return
         }
-        setDrama({ ...initialDrama, detailUrl: detailInput.detailUrl })
+        // 联网失败时保留追剧档案里的季集，让「我在追」离线也能看到已存的分集信息。
+        setDrama({
+          ...initialDrama,
+          detailUrl: detailInput.detailUrl,
+          seasons: (initialDrama.seasons && initialDrama.seasons.length)
+            ? initialDrama.seasons
+            : (drama.seasons || []),
+        })
         setError(detailError.message || '加载详情失败，请稍后重试。')
         setSwitchingSource(false)
         setLoading(false)
