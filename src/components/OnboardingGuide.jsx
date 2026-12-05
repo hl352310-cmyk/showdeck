@@ -1,19 +1,68 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { BUILTIN_RULES_DISCLAIMER_TEXT, DISCLAIMER_TEXT, MAX_RULES } from '../models/schemas.js'
+import { useNavigate } from 'react-router-dom'
+import {
+  APP_TAGLINE,
+  BUILTIN_RULES_DISCLAIMER_TEXT,
+  DISCLAIMER_TEXT,
+  MAX_RULES,
+  ONBOARDING_BEGINNER_SUMMARY,
+  ONBOARDING_BEGINNER_TITLE,
+  ONBOARDING_CTA_BEGINNER,
+  ONBOARDING_CTA_EDITOR,
+  ONBOARDING_CTA_EXISTING,
+  ONBOARDING_EDITOR_HINT,
+  ONBOARDING_EXISTING_HINT,
+  ONBOARDING_NO_RULE_HINT,
+  ONBOARDING_PATHS_LABEL,
+  ONBOARDING_SELECTOR_CHEATSHEET,
+  ONBOARDING_STEPS,
+  ONBOARDING_STEPS_LABEL,
+  ONBOARDING_TEMPLATE_WARNING,
+} from '../models/schemas.js'
 import { enableTemplate } from '../services/builtinTemplateService.js'
 import ruleService from '../services/ruleService.js'
 import settingsService from '../services/settingsService.js'
 import { announceError } from '../utils/announcer.js'
 import TemplatePreview from './TemplatePreview.jsx'
 
+/** 三步图的线性图标：纯 SVG，不引用任何图片或站点标识。 */
+function StepIcon({ kind = 0 }) {
+  if (kind === 0) {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        <path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
+        <path d="M14 3.5V8h4" />
+        <path d="M9 12h6M9 15.5h6M9 19h3" />
+      </svg>
+    )
+  }
+  if (kind === 1) {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+        <path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" />
+        <path d="M12 3v12M7.5 10.5 12 15l4.5-4.5" />
+      </svg>
+    )
+  }
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m10 8.5 6 3.5-6 3.5v-7Z" />
+    </svg>
+  )
+}
+
 /**
  * 首次启动引导：先知情、再选择。
  * 默认全部不勾选；不勾选也能进入应用。只有用户主动勾选才复制模板为普通规则。
+ * 模板统一使用 example.com 占位域名，勾选后立即提示不能用于真实搜索。
  */
 export default function OnboardingGuide({ templates = [], templateError = '', onDone = () => {} }) {
+  const navigate = useNavigate()
   const [selectedIds, setSelectedIds] = useState([])
   const [preview, setPreview] = useState(null)
   const [showFullDisclaimer, setShowFullDisclaimer] = useState(false)
+  const [showBeginner, setShowBeginner] = useState(false)
   const [message, setMessage] = useState({ type: 'info', text: '' })
   const [importFailed, setImportFailed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -96,7 +145,6 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
   /**
    * 关闭后焦点归还：优先回到打开前的触发元素；首次启动没有触发元素（activeElement 为 body）
    * 时退回到主内容区第一个可聚焦元素，绝不让焦点滞留 body。
-   * 该 effect 只在真正卸载时运行，不受预览弹窗开关影响。
    */
   useEffect(() => {
     const trigger = document.activeElement
@@ -120,11 +168,29 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
   }
 
   /**
+   * 结束引导并跳转到指定页面。
+   * 无论从哪个 CTA 离开，都先写「引导已完成」，避免返回首页时重复弹出。
+   */
+  function finishAndNavigate(path, state) {
+    if (submittingRef.current) {
+      return
+    }
+    submittingRef.current = true
+    setSubmitting(true)
+    try {
+      settingsService.completeOnboarding()
+    } catch (error) {
+      console.warn('首次引导标记保存失败：', error)
+    }
+    navigate(path, { state })
+    onDoneRef.current()
+  }
+
+  /**
    * 进入应用：逐条启用被勾选的模板。
    * 任何导入失败都只显示中文提示，不阻塞进入应用，也不静默重试造成重复导入。
    */
   function handleEnter() {
-    // ref 同步拦截连点，避免同一批模板被并发导入两次
     if (submittingRef.current) {
       return
     }
@@ -135,7 +201,6 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
     try {
       const existingCount = ruleService.list().length
       if (selectedTemplates.length + existingCount > MAX_RULES) {
-        // 先算容量，避免「前几条成功、最后一条失败」的半截导入
         errors.push(
           `最多只能保存 ${MAX_RULES} 条规则，当前已有 ${existingCount} 条，本次没有导入任何模板。` +
             '请先进入应用删除不需要的规则，再到「规则」页启用。',
@@ -187,17 +252,33 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
         <header className="onboarding-header">
           <span className="onboarding-logo" aria-hidden="true">剧</span>
           <h1 id="onboarding-title">欢迎使用 剧集聚合</h1>
-          <p className="onboarding-tagline">自带规则 · 不带片源</p>
+          <p className="onboarding-tagline">{APP_TAGLINE}</p>
         </header>
 
         <div className="disclaimer-banner" role="note">
           {BUILTIN_RULES_DISCLAIMER_TEXT}
         </div>
 
+        <ol className="onboarding-steps" aria-label={ONBOARDING_STEPS_LABEL}>
+          {ONBOARDING_STEPS.map((step, index) => (
+            <li className="onboarding-step" key={step.title}>
+              <span className="onboarding-step-icon" aria-hidden="true">
+                <StepIcon kind={index} />
+              </span>
+              <span className="onboarding-step-index" aria-hidden="true">{index + 1}</span>
+              <span className="onboarding-step-text">
+                <strong>{step.title}</strong>
+                <span className="onboarding-step-detail">{step.detail}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+
         <p className="onboarding-desc">
           选择要添加的模板（可不选，稍后在「规则」页添加）。默认全部不勾选；只有你主动勾选并点击
           「进入应用」，才会把模板复制成一条可编辑的普通规则。
         </p>
+        <p className="onboarding-no-rule-hint" role="note">{ONBOARDING_NO_RULE_HINT}</p>
 
         {templateError ? (
           <p className="message message-error" role="group">
@@ -213,7 +294,10 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
         ) : (
           <ul className="template-list">
             {templates.map((template) => (
-              <li className="template-option" key={template.id}>
+              <li
+                className={`template-option${selectedIds.includes(template.id) ? ' is-placeholder-selected' : ''}`}
+                key={template.id}
+              >
                 <label className="template-check">
                   <input
                     type="checkbox"
@@ -237,6 +321,46 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
           </ul>
         )}
 
+        {selectedTemplates.length > 0 ? (
+          <p className="onboarding-template-warning" role="note">
+            {ONBOARDING_TEMPLATE_WARNING}
+          </p>
+        ) : null}
+
+        <div className="onboarding-extra">
+          <button
+            type="button"
+            className="onboarding-link"
+            aria-expanded={showBeginner}
+            aria-controls="onboarding-beginner"
+            onClick={() => setShowBeginner((visible) => !visible)}
+          >
+            {showBeginner ? `收起${ONBOARDING_BEGINNER_TITLE}` : ONBOARDING_BEGINNER_TITLE}
+          </button>
+          {showBeginner ? (
+            <section className="onboarding-beginner" id="onboarding-beginner" aria-label={ONBOARDING_BEGINNER_TITLE}>
+              <p>{ONBOARDING_BEGINNER_SUMMARY}</p>
+              <dl className="onboarding-cheat">
+                {ONBOARDING_SELECTOR_CHEATSHEET.map((item) => (
+                  <div className="onboarding-cheat-row" key={item.token}>
+                    <dt><code>{item.token}</code></dt>
+                    <dd>{item.meaning}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="onboarding-editor-hint">{ONBOARDING_EDITOR_HINT}</p>
+              <button
+                type="button"
+                className="btn btn-small"
+                disabled={submitting}
+                onClick={() => finishAndNavigate('/rules/editor')}
+              >
+                {ONBOARDING_CTA_EDITOR}
+              </button>
+            </section>
+          ) : null}
+        </div>
+
         <div className="onboarding-extra">
           <button
             type="button"
@@ -259,6 +383,27 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
             {message.text}
           </p>
         ) : null}
+
+        <div className="onboarding-paths" role="group" aria-label={ONBOARDING_PATHS_LABEL}>
+          <button
+            type="button"
+            className="btn btn-small btn-secondary"
+            disabled={submitting}
+            onClick={() => finishAndNavigate('/rules', { focusRuleJson: true })}
+          >
+            {ONBOARDING_CTA_EXISTING} →
+          </button>
+          <button
+            type="button"
+            className="btn btn-small btn-ghost"
+            disabled={submitting}
+            aria-expanded={showBeginner}
+            onClick={() => setShowBeginner(true)}
+          >
+            {ONBOARDING_CTA_BEGINNER} →
+          </button>
+          <span className="onboarding-path-hint">{ONBOARDING_EXISTING_HINT}</span>
+        </div>
 
         <footer className="onboarding-footer">
           <span className="onboarding-hint">

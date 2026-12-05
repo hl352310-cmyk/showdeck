@@ -3,7 +3,16 @@ import { Link, useNavigate } from 'react-router-dom'
 import ErrorNotice from '../components/ErrorNotice.jsx'
 import RuleInstallDialog from '../components/RuleInstallDialog.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
-import { MAX_RULES, RULE_REPOSITORY_DISCLAIMER_TEXT } from '../models/schemas.js'
+import {
+  MARKET_EMPTY_CTA_EDITOR,
+  MARKET_EMPTY_CTA_JSON,
+  MARKET_EMPTY_CTA_REPO,
+  MARKET_EMPTY_DESCRIPTION,
+  MARKET_EMPTY_PATHS,
+  MARKET_EMPTY_TITLE,
+  MAX_RULES,
+  RULE_REPOSITORY_DISCLAIMER_TEXT,
+} from '../models/schemas.js'
 import repoService from '../services/repoService.js'
 import ruleService from '../services/ruleService.js'
 import { announceStatus } from '../utils/announcer.js'
@@ -528,11 +537,25 @@ export default function RuleMarketPage() {
         <StatusMessage
           variant="empty"
           autoFocus
-          title="还没有订阅任何规则仓库"
-          description="仓库展示你订阅的内容；添加地址后即可浏览。"
-          primary={{ label: '添加仓库', onClick: () => goToRules('focusRepoUrl') }}
-          secondary={{ label: '粘贴 JSON 导入', onClick: () => goToRules('focusRuleJson') }}
-        />
+          title={MARKET_EMPTY_TITLE}
+          description={MARKET_EMPTY_DESCRIPTION}
+          primary={{ label: MARKET_EMPTY_CTA_REPO, onClick: () => goToRules('focusRepoUrl') }}
+          secondary={{ label: MARKET_EMPTY_CTA_JSON, onClick: () => goToRules('focusRuleJson') }}
+        >
+          <ul className="market-empty-paths">
+            {MARKET_EMPTY_PATHS.map((path) => (
+              <li key={path.label}>
+                <strong>{path.label}</strong>
+                <span>{path.text}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="status-actions">
+            <Link className="btn btn-small btn-ghost" to="/rules/editor">
+              {MARKET_EMPTY_CTA_EDITOR}
+            </Link>
+          </div>
+        </StatusMessage>
       ) : filtered.length === 0 ? (
         <StatusMessage
           variant="empty"

@@ -42,6 +42,160 @@ export const RULE_SHARE_DISCLAIMER_TEXT =
 export const RULE_REPOSITORY_DISCLAIMER_TEXT =
   '仓库由你自行订阅，应用不内置、不推荐任何站点；规则只含解析配置，请仅使用你有权限访问的站点并遵守其条款。'
 
+/* ------------------------------------------------------------------ *
+ * 新手首用闭环 + 规则体检文案（集中管理，与上方免责声明口径一致）
+ * ------------------------------------------------------------------ */
+
+/** 全站标语：强调规则由用户自带，应用不内置站点与片源。 */
+export const APP_TAGLINE = '规则由你自带 · 应用不内置站点与片源'
+
+/** 没有规则时搜索为空属于预期行为，必须在新手引导里讲清楚。 */
+export const ONBOARDING_NO_RULE_HINT =
+  '没有规则时搜不到剧集是设计如此，不是故障：应用不内置站点与片源，需要先导入并启用你自己的规则。'
+
+/** 首屏三步图：准备规则 → 导入并启用 → 搜索观看。 */
+export const ONBOARDING_STEPS_LABEL = '上手三步'
+export const ONBOARDING_PATHS_LABEL = '选择上手方式'
+export const ONBOARDING_STEPS = [
+  { title: '准备规则', detail: '用你自己的规则文件，或按示例格式填写站点地址与选择器。' },
+  { title: '导入并启用', detail: '在「规则」页粘贴 JSON 导入，或启用模板后改成你的站点。' },
+  { title: '搜索观看', detail: '回到首页搜索关键词，进入详情找到分集后播放。' },
+]
+
+/** 勾选内置模板时的即时提示：模板只是格式示例，不能用于真实搜索。 */
+export const ONBOARDING_TEMPLATE_WARNING =
+  '注意：这是格式示例（example.com），不能用来搜剧。请改成你有权限访问的真实站点地址与选择器。'
+
+/** 新手折叠区与选择器小抄。 */
+export const ONBOARDING_BEGINNER_TITLE = '3 分钟认识规则'
+export const ONBOARDING_BEGINNER_SUMMARY =
+  '规则是一份「从哪里取什么」的配置：siteUrl 指向站点首页，选择器告诉应用到页面的哪个位置找剧名、链接、分集和播放地址。'
+export const ONBOARDING_SELECTOR_CHEATSHEET = [
+  { token: '.类名', meaning: '找带这个 class 的元素，例如 .result-item。' },
+  { token: '#id', meaning: '找指定 id 的元素，例如 #player。' },
+  { token: '@href', meaning: '取元素的 href 链接，例如 a.title@href。' },
+  { token: '@text', meaning: '取元素里的文字，例如 a.title@text。' },
+]
+export const ONBOARDING_EDITOR_HINT =
+  '不熟悉 JSON？可以用可视化编辑器逐项填写，保存后再到规则页确认并启用。'
+export const ONBOARDING_CTA_EXISTING = '我已有规则'
+export const ONBOARDING_CTA_BEGINNER = '我是新手'
+export const ONBOARDING_CTA_EDITOR = '打开可视化编辑器'
+export const ONBOARDING_EXISTING_HINT = '进入规则管理后，已为你定位到 JSON 输入框。'
+
+/** 规则体检：阶段标题与固定中文结论。 */
+/** 结论中的动态中文句式统一在这里生成，避免文案散落在服务层。 */
+export const RULE_HEALTH_SEARCH_HIT = (count) => `命中 ${count} 条结果。`
+export const RULE_HEALTH_DETAIL_PARSED = (seasons, episodes) => `解析出 ${seasons} 季、${episodes} 集。`
+export const RULE_HEALTH_PLAY_FOUND = '已解析到播放地址。'
+export const RULE_HEALTH_UNKNOWN_DETAIL = '本次体检没有得出结论，请重试。'
+export const RULE_HEALTH_PANEL_LABEL = '规则体检'
+
+export const RULE_HEALTH_TITLES = {
+  search: '搜索页解析',
+  detail: '详情页解析',
+  play: '播放地址解析',
+  done: '体检完成',
+}
+export const RULE_HEALTH_LABELS = {
+  search: '搜索页',
+  detail: '详情页',
+  play: '播放地址',
+}
+export const RULE_HEALTH_KEYWORD_REQUIRED = '请先填写测试关键词，体检不会保存关键词。'
+export const RULE_HEALTH_KEYWORD_HINT = '关键词只用于本次请求，不会写入本地。'
+export const RULE_HEALTH_KEYWORD_FIX_HINT = '请填写一个测试关键词后重新开始体检。'
+export const RULE_HEALTH_PLACEHOLDER_DETAIL =
+  'siteUrl 仍是占位域名 example.com，体检已停止，没有发出任何网络请求。'
+export const RULE_HEALTH_PLACEHOLDER_HINT =
+  '占位域名只用于演示格式，请改成你有权限访问的真实站点首页。'
+export const RULE_HEALTH_SEARCH_EMPTY_DETAIL = '未匹配到任何剧集。'
+export const RULE_HEALTH_SEARCH_EMPTY_HINT =
+  'search.list 选择器没有匹配到列表元素，或搜索地址模板与站点不一致。'
+export const RULE_HEALTH_DETAIL_NO_LINK_DETAIL = '首条结果没有可用的详情链接。'
+export const RULE_HEALTH_DETAIL_NO_LINK_HINT =
+  'search.link 选择器没有取到 href，请检查是否写了 @href。'
+export const RULE_HEALTH_DETAIL_EMPTY_DETAIL = '命中剧集但没有解析出分集。'
+export const RULE_HEALTH_DETAIL_EMPTY_HINT =
+  'detail.episodes 选择器没有匹配到分集元素，或详情地址需要登录。'
+export const RULE_HEALTH_PLAY_NO_LINK_DETAIL = '首集没有可用的播放地址。'
+export const RULE_HEALTH_PLAY_NO_LINK_HINT =
+  'detail.episodeLink 选择器没有取到链接，或该集需要登录。'
+export const RULE_HEALTH_PLAY_VIDEO_EMPTY_HINT =
+  'play.videoSrc 选择器没有匹配到视频地址，或该地址需要登录。'
+export const RULE_HEALTH_DONE_DETAIL = '搜索、详情、播放三段都通过，这条规则可以走通。'
+export const RULE_HEALTH_IDLE_DETAIL = '待体检：填写关键词并点击「开始体检」。'
+export const RULE_HEALTH_PENDING_DETAIL = '等待上一段完成…'
+export const RULE_HEALTH_SKIPPED_DETAIL = '未执行：上一段未通过。'
+export const RULE_HEALTH_RUNNING = '正在体检，请稍候…'
+export const RULE_HEALTH_EDIT = '去修改'
+export const RULE_HEALTH_REASON = '可能原因：'
+export const RULE_HEALTH_SUGGEST_PREFIX = '（建议字段：'
+export const RULE_HEALTH_SUGGEST_SUFFIX = '）'
+export const RULE_HEALTH_BADGE_PASS = '通过'
+export const RULE_HEALTH_BADGE_FAIL = '未通过'
+export const RULE_HEALTH_BADGE_RUNNING = '体检中'
+export const RULE_HEALTH_BADGE_PENDING = '待体检'
+export const RULE_HEALTH_BADGE_IDLE = '未体检'
+export const RULE_HEALTH_BADGE_OK = '搜索可用'
+export const RULE_HEALTH_BADGE_FAILED = '体检失败'
+export const RULE_HEALTH_BADGE_DONE = '体检通过'
+export const RULE_HEALTH_OPEN = '体检'
+export const RULE_HEALTH_CLOSE = '收起体检'
+export const RULE_HEALTH_START = '开始体检'
+export const RULE_HEALTH_BUSY = '体检中…'
+export const RULE_HEALTH_FIELD_LABEL = '测试关键词'
+export const RULE_HEALTH_FIELD_PLACEHOLDER = '输入一个你想搜的剧名或关键词'
+export const RULE_HEALTH_RESULT_LABEL = '体检结果'
+export const RULE_HEALTH_NO_FIX_TARGET = '请检查规则配置后重试。'
+
+/** 错误映射：所有面向用户的错误一律中文，原始英文报错不直接展示。 */
+export const RULE_HEALTH_ERROR_TEXT = {
+  timeout: {
+    detail: '请求超时，本次体检未完成。',
+    hint: '站点响应太慢或无法访问，请确认你有权限访问后重试。',
+    target: 'siteUrl',
+  },
+  offline: {
+    detail: '无法连接本地服务，本次体检未完成。',
+    hint: '本地服务没有启动，请先运行 npm run dev。',
+    target: '',
+  },
+  unsafe: {
+    detail: '站点地址没有通过安全检查，本次体检未完成。',
+    hint: '地址不是公开的 http(s) 站点，请改成你有权限访问的真实首页。',
+    target: 'siteUrl',
+  },
+  selector: {
+    detail: '选择器写法不正确，本次体检未完成。',
+    hint: 'CSS 选择器语法有误，请检查该阶段的选择器字段。',
+    target: '',
+  },
+  emptyPage: {
+    detail: '站点没有返回可解析的页面内容，本次体检未完成。',
+    hint: '页面需要登录或有访问限制，请确认地址可以直接打开。',
+    target: 'siteUrl',
+  },
+  generic: {
+    detail: '体检请求失败，本次体检未完成。',
+    hint: '站点地址不可访问或规则字段不正确，请检查后重试。',
+    target: '',
+  },
+}
+
+/** 规则市场空态：明确「不订阅仓库也能用」，并给出三条路径。 */
+export const MARKET_EMPTY_TITLE = '不订阅仓库也能用'
+export const MARKET_EMPTY_DESCRIPTION =
+  '仓库只是方便你浏览自己订阅的规则；规则由你自带，应用不内置、不推荐任何站点。下面三条路径任选一条即可。'
+export const MARKET_EMPTY_PATHS = [
+  { label: '添加仓库', text: '填入你自己的 index.json 地址，预览后勾选导入。' },
+  { label: '粘贴 JSON', text: '把已有规则 JSON 粘贴到「规则」页，校验通过后导入。' },
+  { label: '可视化编辑器', text: '不熟悉 JSON 就逐项填写表单，保存后再启用。' },
+]
+export const MARKET_EMPTY_CTA_REPO = '添加仓库'
+export const MARKET_EMPTY_CTA_JSON = '粘贴 JSON 导入'
+export const MARKET_EMPTY_CTA_EDITOR = '可视化编辑器'
+
 // 元数据（可选联网）：TMDB 官方要求的署名原文，逐字保留英文，不放进日志。
 export const TMDB_ATTRIBUTION_TEXT =
   'This product uses the TMDB API but is not endorsed or certified by TMDB.'

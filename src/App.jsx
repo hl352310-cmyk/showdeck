@@ -3,6 +3,7 @@ import { Link, NavLink, Route, Routes, useLocation, useNavigationType } from 're
 import OnboardingGuide from './components/OnboardingGuide.jsx'
 import RouteView from './components/RouteView.jsx'
 import { listTemplates } from './services/builtinTemplateService.js'
+import { APP_TAGLINE } from './models/schemas.js'
 import notificationService from './services/notificationService.js'
 import { announceError } from './utils/announcer.js'
 import HomePage from './pages/HomePage.jsx'
@@ -129,7 +130,7 @@ export default function App() {
             <span className="app-logo" aria-hidden="true">剧</span>
             <h1 className="app-title">剧集聚合</h1>
           </div>
-          <span className="app-tagline">自带规则 · 不带片源</span>
+          <span className="app-tagline">{APP_TAGLINE}</span>
         </header>
 
         <main className="app-main">

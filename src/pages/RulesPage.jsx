@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import ConfirmButton from '../components/ConfirmButton.jsx'
 import ErrorNotice from '../components/ErrorNotice.jsx'
+import RuleHealthCheck from '../components/RuleHealthCheck.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
 import TemplatePreview from '../components/TemplatePreview.jsx'
 import { announceStatus } from '../utils/announcer.js'
@@ -11,6 +12,12 @@ import {
   BUILTIN_RULES_DISCLAIMER_TEXT,
   DISCLAIMER_TEXT,
   MAX_RULES,
+  RULE_HEALTH_BADGE_DONE,
+  RULE_HEALTH_BADGE_FAILED,
+  RULE_HEALTH_BADGE_IDLE,
+  RULE_HEALTH_BADGE_OK,
+  RULE_HEALTH_CLOSE,
+  RULE_HEALTH_OPEN,
   RULE_REPOSITORY_DISCLAIMER_TEXT,
   RULE_SHARE_DISCLAIMER_TEXT,
 } from '../models/schemas.js'
@@ -51,6 +58,9 @@ export default function RulesPage() {
   const [templates, setTemplates] = useState([])
   const [templateError, setTemplateError] = useState('')
   const [preview, setPreview] = useState(null)
+  // 体检面板与结果都只存在内存里：刷新即回到「未体检」，不持久化、不误导。
+  const [healthRuleId, setHealthRuleId] = useState('')
+  const [healthStatus, setHealthStatus] = useState({})
   const [editingId, setEditingId] = useState('')
   const [editText, setEditText] = useState('')
   const [editOriginal, setEditOriginal] = useState('')
@@ -163,10 +173,41 @@ export default function RulesPage() {
     node.focus({ preventScroll: true })
   }, [focusTarget])
 
+  /**
+   * 从体检面板「去修改」跳回时，直接展开这条规则的编辑框并聚焦。
+   * 只依赖 location.key，避免同页其他状态变化反复抢占焦点。
+   */
+  useEffect(() => {
+    const state = location.state
+    if (!state || typeof state !== 'object' || !state.focusRuleId) {
+      return
+    }
+    const id = String(state.focusRuleId)
+    let target = null
+    try {
+      target = ruleService.list().find((item) => item.id === id) || null
+    } catch (error) {
+      console.warn('定位待修改规则失败：', error)
+      return
+    }
+    if (!target) {
+      return
+    }
+    setHealthRuleId('')
+    const text = JSON.stringify(target, null, 2)
+    setEditingId(id)
+    setEditText(text)
+    setEditOriginal(text)
+    setEditError('')
+  }, [location.key])
+
   /** 进入编辑态后把焦点放进文本框，键盘用户可以立即修改。 */
   useEffect(() => {
     if (editingId && editTextRef.current) {
       editTextRef.current.focus({ preventScroll: true })
+      if (typeof editTextRef.current.scrollIntoView === 'function') {
+        editTextRef.current.scrollIntoView({ block: 'center' })
+      }
     }
   }, [editingId])
 
@@ -177,6 +218,49 @@ export default function RulesPage() {
       trigger.focus({ preventScroll: true })
     }
     editTriggerRef.current = null
+  }
+
+  /** 展开 / 收起某条规则的体检面板；同屏只展开一个，避免误读别人的结论。 */
+  function handleOpenHealth(id) {
+    setHealthRuleId((previous) => (previous === id ? '' : id))
+  }
+
+  /** 接收体检结论，只记内存中的一次性标记；规则内容不变。 */
+  function handleHealthResult(id, final) {
+    if (!id || !final) {
+      return
+    }
+    const stages = Array.isArray(final.stages) ? final.stages : []
+    const searchPassed = stages.some((item) => item && item.stage === 'search' && item.ok === true)
+    const status = final.ok === true ? 'done' : searchPassed ? 'ok' : 'failed'
+    setHealthStatus((previous) => ({ ...previous, [id]: status }))
+  }
+
+  /** 规则被改动后，旧结论不再可信，立即清掉标记。 */
+  function invalidateHealth(id) {
+    setHealthStatus((previous) => {
+      if (!Object.prototype.hasOwnProperty.call(previous, id)) {
+        return previous
+      }
+      const next = { ...previous }
+      delete next[id]
+      return next
+    })
+  }
+
+  /** 当前规则的一次性健康标记文案。 */
+  function healthBadgeText(id) {
+    const status = healthStatus[id]
+    if (status === 'done') {
+      return RULE_HEALTH_BADGE_DONE
+    }
+    if (status === 'ok') {
+      return RULE_HEALTH_BADGE_OK
+    }
+    if (status === 'failed') {
+      return RULE_HEALTH_BADGE_FAILED
+    }
+    return RULE_HEALTH_BADGE_IDLE
   }
 
   /** 导入一段 JSON（单条或多条）；失败时只显示中文提示，绝不写入本地。 */
@@ -464,6 +548,7 @@ export default function RulesPage() {
     try {
       const rule = ruleService.toggle(id)
       refreshRules()
+      invalidateHealth(id)
       setMessage({ type: 'success', text: `规则「${rule.name}」已${rule.enabled ? '启用' : '停用'}。` })
     } catch (error) {
       setMessage({ type: 'error', text: error.message || '操作失败，请重试。' })
@@ -501,6 +586,7 @@ export default function RulesPage() {
       setEditOriginal('')
       setEditError('')
       refreshRules()
+      invalidateHealth(id)
       const text = `规则「${rule.name}」已保存。`
       setMessage({ type: 'success', text })
       announceStatus(text)
@@ -746,12 +832,12 @@ export default function RulesPage() {
                       </div>
                       {preview.warnings.length > 0 ? (
                         <ul className="repo-skipped">
-                          {preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                          {preview.warnings.map((warning, index) => <li key={`warn-${index}-${warning}`}>{warning}</li>)}
                         </ul>
                       ) : null}
                       {preview.skipped.length > 0 ? (
                         <ul className="repo-skipped">
-                          {preview.skipped.map((messageText) => <li key={messageText}>{messageText}</li>)}
+                          {preview.skipped.map((messageText, index) => <li key={`skip-${index}-${messageText}`}>{messageText}</li>)}
                         </ul>
                       ) : null}
                       {preview.rules.length === 0 ? (
@@ -917,6 +1003,9 @@ export default function RulesPage() {
                     {rule.enabled ? '已启用' : '已停用'}
                   </span>
                   {editingId === rule.id ? <span className="editing-badge">编辑中</span> : null}
+                  <span className={`rule-health-badge is-${healthStatus[rule.id] || 'idle'}`}>
+                    {healthBadgeText(rule.id)}
+                  </span>
                 </div>
 
                 <div className="rule-actions">
@@ -935,6 +1024,14 @@ export default function RulesPage() {
                     </>
                   ) : (
                     <>
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        aria-expanded={healthRuleId === rule.id}
+                        onClick={() => handleOpenHealth(rule.id)}
+                      >
+                        {healthRuleId === rule.id ? RULE_HEALTH_CLOSE : RULE_HEALTH_OPEN}
+                      </button>
                       <button
                         type="button"
                         className="btn btn-small"
@@ -984,6 +1081,14 @@ export default function RulesPage() {
                       <p className="message message-error">{editError}</p>
                     ) : null}
                   </div>
+                ) : null}
+
+                {healthRuleId === rule.id ? (
+                  <RuleHealthCheck
+                    rule={rule}
+                    onClose={() => setHealthRuleId('')}
+                    onResult={handleHealthResult}
+                  />
                 ) : null}
               </li>
             ))}
