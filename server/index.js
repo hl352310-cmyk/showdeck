@@ -1,5 +1,7 @@
 import express from 'express'
 import cors from 'cors'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import axios from 'axios'
 import net from 'node:net'
 import fetcher, { FetchError, isFixtureTarget } from './fetcher.js'
@@ -400,6 +402,34 @@ app.use((error, req, res, next) => {
   }
 })
 
-app.listen(PORT, () => {
-  console.log(`剧集聚合本地后端已启动：http://localhost:${PORT}`)
-})
+/**
+ * 启动后端。dev 模式只提供 API；打包模式（传入 staticDir）时同时托管前端静态文件，
+ * 让 Electron 窗口可以用同一个 origin 访问页面和 /api，无需 Vite 代理。
+ */
+export function startServer({ staticDir = '', port = PORT } = {}) {
+  if (staticDir) {
+    const resolved = path.resolve(staticDir)
+    app.use(express.static(resolved))
+    // SPA 路由兜底：非 /api 且找不到静态文件时返回 index.html。
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        return next()
+      }
+      res.sendFile(path.join(resolved, 'index.html'))
+    })
+  }
+  return new Promise((resolve) => {
+    const server = app.listen(port, () => {
+      const address = server.address()
+      const actualPort = address && typeof address === 'object' ? address.port : port
+      console.log(`剧集聚合本地后端已启动：http://localhost:${actualPort}`)
+      resolve({ server, port: actualPort })
+    })
+  })
+}
+
+// 直接 `node server/index.js` 启动时自动监听；被 Electron 导入时由主进程调用 startServer。
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+if (isMain) {
+  startServer()
+}
