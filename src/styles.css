@@ -42,6 +42,10 @@
   --color-media-scrim: rgba(6, 8, 16, 0.66);
   --color-media-track: rgba(255, 255, 255, 0.28);
   --color-scrim: rgba(5, 6, 12, 0.72);
+  --color-logo-accent: #4fb8d8;
+  --color-on-accent: #ffffff;
+  --color-switch-knob: #ffffff;
+  --color-switch-knob-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
   --opacity-disabled: 0.45;
   --lift-card: -3px;
   --lift-control: -1px;
@@ -124,6 +128,10 @@
   --color-stage: #05060a;
   --color-media-track: rgba(255, 255, 255, 0.32);
   --color-scrim: rgba(18, 22, 38, 0.58);
+  --color-logo-accent: #2f9ec2;
+  --color-on-accent: #ffffff;
+  --color-switch-knob: #ffffff;
+  --color-switch-knob-shadow: 0 2px 6px rgba(30, 40, 70, 0.22);
 }
 
 * {
@@ -199,8 +207,8 @@ a {
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: linear-gradient(135deg, var(--color-primary), #5ec8e8);
-  color: #fff;
+  background: linear-gradient(135deg, var(--color-primary), var(--color-logo-accent));
+  color: var(--color-on-accent);
   font-size: 17px;
   font-weight: 700;
   box-shadow: 0 6px 18px var(--color-primary-soft);
@@ -700,6 +708,49 @@ a {
 
 .search-input::placeholder {
   color: var(--color-text-subtle);
+}
+
+/* 浏览器原生清除按钮样式不统一，这里由应用自己的中文读屏按钮接管。 */
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-input.has-clear {
+  padding-right: 44px;
+}
+
+.search-clear {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--color-text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: color var(--transition), background var(--transition);
+}
+
+.search-clear:hover {
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+
+.search-clear:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.search-clear svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
 }
 
 .search-button {
@@ -1625,8 +1676,8 @@ a {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  background: var(--color-switch-knob);
+  box-shadow: var(--color-switch-knob-shadow);
   content: '';
   transition: transform var(--transition);
 }
@@ -1915,7 +1966,7 @@ a {
   justify-content: center;
   padding: 24px;
   overflow-y: auto;
-  background: rgba(5, 6, 12, 0.72);
+  background: var(--color-scrim);
   backdrop-filter: blur(6px);
   animation: overlay-in 180ms ease-out;
 }
@@ -1954,8 +2005,8 @@ a {
   height: 44px;
   margin: 0 auto 12px;
   border-radius: 14px;
-  background: linear-gradient(135deg, var(--color-primary), #5ec8e8);
-  color: #fff;
+  background: linear-gradient(135deg, var(--color-primary), var(--color-logo-accent));
+  color: var(--color-on-accent);
   font-size: 21px;
   font-weight: 700;
   box-shadow: 0 8px 22px var(--color-primary-soft);

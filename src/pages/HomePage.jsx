@@ -6,6 +6,7 @@ import StatusMessage from '../components/StatusMessage.jsx'
 import useSkeletonExit from '../utils/useSkeletonExit.js'
 import useStaggerReady from '../utils/useStaggerReady.js'
 import { announceStatus } from '../utils/announcer.js'
+import { buildContinueCardLabel, buildSearchAnnouncement } from '../utils/accessibility.js'
 import { clearSearchState, readSearchState, writeSearchState } from '../utils/navigationState.js'
 import contentService from '../services/contentService.js'
 import calendarService from '../services/calendarService.js'
@@ -46,6 +47,8 @@ export default function HomePage() {
   const [recent, setRecent] = useState(() => progressService.listRecent(12))
   const [weeklyUpdates, setWeeklyUpdates] = useState(() => calendarService.getUpcoming(7).slice(0, 2))
   const [rememberProgress, setRememberProgress] = useState(() => settingsService.isRememberProgress())
+  // 首页常驻时跨过零点也要刷新「本周更新」的今天 / 明天标记。
+  const [todayKey, setTodayKey] = useState(() => new Date().toDateString())
 
   const requestSeq = useRef(0)
   // 恢复的查询词视为已执行过，避免首页重挂载时重复请求同一批结果。
@@ -95,6 +98,18 @@ export default function HomePage() {
       window.removeEventListener('storage', refreshLocal)
     }
   }, [refreshLocal])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const key = new Date().toDateString()
+      setTodayKey((previous) => (previous === key ? previous : key))
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    setWeeklyUpdates(calendarService.getUpcoming(7).slice(0, 2))
+  }, [todayKey])
 
   const runSearch = useCallback(async (text, force = false) => {
     if (!text) {
@@ -287,30 +302,35 @@ export default function HomePage() {
   const continueStagger = useStaggerReady(recent.length)
   const showLibrary = query === ''
 
-  // 查询完成后播报结果数，读屏用户不必靠动画判断搜索是否结束。
+  // 结果数、部分失败与整体降级合成一句播报：同一 live region 连写两次会丢前一句。
+  // 视觉上的 warning 行对读屏用户不可见，降级原因必须一起读出来。
+  const searchAnnouncement = useMemo(
+    () => (hasSearched && !loading && !error
+      ? buildSearchAnnouncement({ count: items.length, warnings, degraded: searchDegraded })
+      : ''),
+    [hasSearched, loading, error, items.length, warnings, searchDegraded],
+  )
   useEffect(() => {
-    if (!hasSearched || loading || error || searchDegraded) {
-      return
+    if (searchAnnouncement) {
+      announceStatus(searchAnnouncement)
     }
-    if (items.length > 0) {
-      announceStatus(`找到 ${items.length} 部剧。`)
-    } else {
-      announceStatus('没有找到相关剧集。')
-    }
-  }, [hasSearched, loading, error, searchDegraded, items.length])
-
-  // 整体失败时单独播报降级状态（polite），不占用唯一的 assertive 通道。
-  useEffect(() => {
-    if (searchDegraded) {
-      announceStatus('搜索未完成，已保留上次结果，请稍后重试。')
-    }
-  }, [searchDegraded])
+  }, [searchAnnouncement])
 
   /** 次级操作「换个关键词」：聚焦搜索框，不改路由。 */
   function focusSearch() {
     if (searchInputRef.current && typeof searchInputRef.current.focus === 'function') {
       searchInputRef.current.focus({ preventScroll: true })
       searchInputRef.current.select()
+    }
+  }
+
+  /** 一键清空：输入词与已执行查询同时归零，立刻回到资料区，不等待 300ms 防抖。 */
+  function clearSearch() {
+    setInput('')
+    setQuery('')
+    announceStatus('已清空搜索词。')
+    if (searchInputRef.current && typeof searchInputRef.current.focus === 'function') {
+      searchInputRef.current.focus({ preventScroll: true })
     }
   }
 
@@ -328,7 +348,7 @@ export default function HomePage() {
           </svg>
           <input
             ref={searchInputRef}
-            className="search-input"
+            className={`search-input${input ? ' has-clear' : ''}`}
             type="search"
             value={input}
             onChange={(event) => setInput(event.target.value)}
@@ -336,6 +356,19 @@ export default function HomePage() {
             aria-label="搜索剧集"
             autoComplete="off"
           />
+          {input ? (
+            <button
+              type="button"
+              className="search-clear"
+              onClick={clearSearch}
+              aria-label="清空搜索词"
+              title="清空搜索词"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7l1.4-1.4 6.3 6.3 6.3-6.3z" />
+              </svg>
+            </button>
+          ) : null}
         </div>
         <button className="btn btn-primary search-button" type="submit" disabled={!input.trim()}>
           搜索
@@ -365,8 +398,8 @@ export default function HomePage() {
         />
       ) : !error && warnings.length > 0 ? (
         <div className="warning-list" role="status">
-          {warnings.map((warning) => (
-            <p className="warning-item" key={warning}>{warning}</p>
+          {warnings.map((warning, index) => (
+            <p className="warning-item" key={`${index}-${warning}`}>{warning}</p>
           ))}
         </div>
       ) : null}
@@ -387,7 +420,7 @@ export default function HomePage() {
                   className="continue-card"
                   key={entry.dramaId}
                   onClick={() => handleContinue(entry)}
-                  aria-label={`继续观看《${entry.title || entry.dramaId}》`}
+                  aria-label={buildContinueCardLabel(entry)}
                 >
                   <div className="continue-cover">
                     {entry.coverUrl ? (

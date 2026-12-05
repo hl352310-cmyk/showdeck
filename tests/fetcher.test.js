@@ -86,6 +86,20 @@ describe('resolvePublicTarget 的 SSRF 边界', () => {
     })
   })
 
+  it('拒绝结尾带点的本机 / 局域网 / 元数据域名', async () => {
+    await inProduction(async () => {
+      const targets = [
+        'http://localhost./video',
+        'http://printer.local./video',
+        'http://host.internal./video',
+        'http://metadata./latest/meta-data',
+      ]
+      for (const target of targets) {
+        await expectFetchError(() => resolvePublicTarget(target), 'unsafe-target')
+      }
+    })
+  })
+
   it('公网 IP 字面量直接返回且不触发 DNS 查询', async () => {
     await inProduction(async () => {
       const resolved = await resolvePublicTarget('http://1.1.1.1/x')

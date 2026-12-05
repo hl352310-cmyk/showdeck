@@ -94,8 +94,11 @@ export function shouldShowOnboarding() {
     return false
   }
   const raw = storage.get(STORAGE_KEYS.SETTINGS, null)
-  if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
-    // 已有设置文件说明是升级安装的老用户，或已经走过引导，不强制重看
+  if (raw !== null && raw !== undefined) {
+    /*
+     * 只要有可解析的设置键，就说明用户用过应用（升级安装或已走过引导）。
+     * 老版本写坏成数组 / 字符串时 getSettings 会回退默认值，但仍不应再次打断用户。
+     */
     return false
   }
   return !hasLocalData()

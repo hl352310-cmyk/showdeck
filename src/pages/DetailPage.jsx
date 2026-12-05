@@ -12,6 +12,7 @@ import settingsService from '../services/settingsService.js'
 import metadataService from '../services/metadataService.js'
 import { buildProgressKey, TMDB_ATTRIBUTION_TEXT } from '../models/schemas.js'
 import { formatEpisodeLabel, formatTime } from '../utils/format.js'
+import { findEpisode, findSeason } from '../utils/episodes.js'
 
 /**
  * 剧集详情：季 Tab → 分集列表 的三级导航。
@@ -72,7 +73,7 @@ export default function DetailPage() {
     ? drama.sources
     : Array.isArray(initialDrama && initialDrama.sources) ? initialDrama.sources : []
   const seasons = drama && Array.isArray(drama.seasons) ? drama.seasons : []
-  const currentSeason = seasons.find((season) => season.index === activeSeason) || seasons[0] || null
+  const currentSeason = findSeason(seasons, activeSeason) || seasons[0] || null
   const episodeStagger = useStaggerReady(
     currentSeason && Array.isArray(currentSeason.episodes) ? currentSeason.episodes.length : 0,
   )
@@ -317,11 +318,11 @@ export default function DetailPage() {
     if (!latest) {
       return null
     }
-    const season = seasons.find((item) => item.index === latest.season)
+    const season = findSeason(seasons, latest.season)
     if (!season || !Array.isArray(season.episodes)) {
       return null
     }
-    return season.episodes.find((item) => item && item.index === latest.episode) || null
+    return findEpisode([season], latest.season, latest.episode)
   }, [latest, seasons])
 
   if (!drama) {

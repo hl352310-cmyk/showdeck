@@ -23,3 +23,28 @@ export function formatPercent(value) {
   }
   return Math.max(0, Math.min(100, Math.round(number)))
 }
+
+/**
+ * 元数据标签去重：过滤空值与非字符串，按首次出现顺序保留唯一值。
+ * 年份 / 地区 / 版本拼成的数组若含相同文本，React 的 key 会重复并产生 console 警告。
+ *
+ * @param {Array} items 原始标签数组
+ * @returns {string[]} 去重后的新数组
+ */
+export function dedupeMeta(items) {
+  if (!Array.isArray(items)) {
+    return []
+  }
+  const seen = new Set()
+  const result = []
+  items.forEach((item) => {
+    // 规则字段常带首尾空白：先裁剪再去重，否则「美国」与「 美国 」会渲染成两个相同标签。
+    const text = typeof item === 'string' ? item.trim() : ''
+    if (text === '' || seen.has(text)) {
+      return
+    }
+    seen.add(text)
+    result.push(text)
+  })
+  return result
+}

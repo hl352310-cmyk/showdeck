@@ -101,14 +101,23 @@ function findNodes(root, scope, selector, label) {
     return []
   }
   validateSelectorExpression(text, label)
-  if (scope) {
-    const nodes = Array.from(scope.querySelectorAll(text))
-    if (nodes.length === 0 && typeof scope.matches === 'function' && scope.matches(text)) {
+  // 表达式小抄把 :self 当作合法的「当前节点」，但浏览器并不支持把它交给
+  // querySelectorAll；这里直接使用调用方传进来的范围，避免抛英文 DOMException。
+  if (text === ':self') {
+    const target = scope || root.body || root.documentElement
+    return target ? [target] : []
+  }
+  try {
+    const nodes = scope ? Array.from(scope.querySelectorAll(text)) : Array.from(root.querySelectorAll(text))
+    if (scope && nodes.length === 0 && typeof scope.matches === 'function' && scope.matches(text)) {
       return [scope]
     }
     return nodes
+  } catch (error) {
+    throw new PreviewError(
+      `「${label}」的选择器写法不正确：${text}。请检查点号、括号和引号有没有写对。`,
+    )
   }
-  return Array.from(root.querySelectorAll(text))
 }
 
 /**

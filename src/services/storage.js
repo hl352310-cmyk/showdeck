@@ -23,12 +23,27 @@ export function fullKey(key) {
   return key.startsWith(STORAGE_PREFIX) ? key : `${STORAGE_PREFIX}${key}`
 }
 
+/**
+ * fullKey 会拒绝空键；读写入口不能因此把异常抛给页面，
+ * 统一在这里兜住并返回 null，由调用方走降级分支。
+ */
+function safeFullKey(key) {
+  try {
+    return fullKey(key)
+  } catch (error) {
+    return null
+  }
+}
+
 /** 读取一个键；不存在或内容损坏时返回 fallback。 */
 export function get(key, fallback = null) {
   if (!hasLocalStorage()) {
     return fallback
   }
-  const storageKey = fullKey(key)
+  const storageKey = safeFullKey(key)
+  if (storageKey === null) {
+    return fallback
+  }
   try {
     const raw = window.localStorage.getItem(storageKey)
     if (raw === null) {
@@ -52,7 +67,10 @@ export function set(key, value) {
   if (!hasLocalStorage()) {
     return false
   }
-  const storageKey = fullKey(key)
+  const storageKey = safeFullKey(key)
+  if (storageKey === null) {
+    return false
+  }
   try {
     const json = JSON.stringify(value === undefined ? null : value)
     window.localStorage.setItem(storageKey, json)
@@ -68,7 +86,10 @@ export function remove(key) {
   if (!hasLocalStorage()) {
     return false
   }
-  const storageKey = fullKey(key)
+  const storageKey = safeFullKey(key)
+  if (storageKey === null) {
+    return false
+  }
   try {
     window.localStorage.removeItem(storageKey)
     return true

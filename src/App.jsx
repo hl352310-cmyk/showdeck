@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useRef, useState } from 'react'
-import { NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
+import { Link, NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import OnboardingGuide from './components/OnboardingGuide.jsx'
 import RouteView from './components/RouteView.jsx'
 import { listTemplates } from './services/builtinTemplateService.js'
@@ -56,7 +56,7 @@ class AppErrorBoundary extends Component {
             >
               重新加载
             </button>
-            <a className="btn btn-secondary" href="/">返回首页</a>
+            <Link className="btn btn-secondary" to="/">返回首页</Link>
           </div>
         </div>
       )

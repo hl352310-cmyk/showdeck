@@ -32,6 +32,14 @@ function normalizeError(error) {
   return error
 }
 
+/** 只接受非空的中文 / 字符串消息，避免 [object Object] 或数字漏进界面。 */
+function toMessage(value, fallback) {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim()
+  }
+  return fallback
+}
+
 /** 读取并解包统一响应体；HTTP 非 2xx 与 code 非 0 都直接抛中文 Error。 */
 async function readResponse(response) {
   let body = null
@@ -40,15 +48,20 @@ async function readResponse(response) {
   } catch (error) {
     throw new Error('服务返回的数据格式不正确，请稍后重试。')
   }
-  if (!response.ok) {
-    const message = body && typeof body.message === 'string' && body.message ? body.message : ''
-    throw new Error(message || '请求失败，请稍后重试。')
+  // 先判普通对象再用 in 操作符：字符串等原始值上直接使用 in 会抛 TypeError，
+  // 又被 normalizeError 误报成「无法连接本地服务」，掩盖真正的数据格式问题。
+  const isEnvelope = body !== null && typeof body === 'object' && !Array.isArray(body)
+  if (!isEnvelope) {
+    throw new Error('服务返回的数据格式不正确，请稍后重试。')
   }
-  if (!body || typeof body !== 'object' || !('code' in body)) {
+  if (!response.ok) {
+    throw new Error(toMessage(body.message, '请求失败，请稍后重试。'))
+  }
+  if (!('code' in body)) {
     throw new Error('服务返回的数据格式不正确，请稍后重试。')
   }
   if (body.code !== 0) {
-    throw new Error(body.message || '请求失败，请稍后重试。')
+    throw new Error(toMessage(body.message, '请求失败，请稍后重试。'))
   }
   return body
 }

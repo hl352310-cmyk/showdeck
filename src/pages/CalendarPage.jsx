@@ -37,6 +37,8 @@ export default function CalendarPage() {
   const [hasMetaToken, setHasMetaToken] = useState(() => settingsService.hasMetadataToken())
   const [importing, setImporting] = useState(false)
   const [importResult, setImportResult] = useState(null)
+  // 页面可能从早上一直开到深夜：跨过零点后重算「今天 / 明天」与未来 7 天。
+  const [todayKey, setTodayKey] = useState(() => new Date().toDateString())
   const formRef = useRef(null)
   const titleInputRef = useRef(null)
   const editTriggerRef = useRef(null)
@@ -63,7 +65,15 @@ export default function CalendarPage() {
     }
   }, [refresh])
 
-  const upcoming = useMemo(() => calendarService.getUpcoming(7), [entries])
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const key = new Date().toDateString()
+      setTodayKey((previous) => (previous === key ? previous : key))
+    }, 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const upcoming = useMemo(() => calendarService.getUpcoming(7), [entries, todayKey])
   const groupStagger = useStaggerReady(upcoming.length)
 
   /** 按本地日期分组，空日期不显示，保持界面紧凑。 */

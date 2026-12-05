@@ -12,6 +12,14 @@ const CACHE_KEY = 'drama_hub:catalog-cache'
 const CONTEXT_KEY = 'drama_hub:playback-context'
 const CACHE_LIMIT = 60
 
+/** 不允许当缓存键的字符串，避免写入 undefined 项或篡改对象原型。 */
+const UNSAFE_CACHE_KEYS = new Set(['__proto__', 'prototype', 'constructor', 'undefined', 'null'])
+
+/** 缓存键必须是非空、长度合理的普通剧集 id。 */
+function isSafeCacheKey(id) {
+  return typeof id === 'string' && id.trim() !== '' && id.length <= 200 && !UNSAFE_CACHE_KEYS.has(id)
+}
+
 /** 读取缓存表（永远是普通对象）。 */
 function readCache() {
   const value = storage.get(CACHE_KEY, {})
@@ -24,6 +32,10 @@ function rememberDramas(items, rules) {
     const cache = readCache()
     const ruleMap = new Map(rules.map((rule) => [rule.id, rule]))
     items.forEach((drama) => {
+      // 没有合法 id 的结果不能进缓存：否则所有这类剧都写到同一个 undefined 键下互相覆盖。
+      if (!drama || !isSafeCacheKey(drama.id)) {
+        return
+      }
       const rule = ruleMap.get(drama.ruleId)
       const previous = cache[drama.id]
       const sources = Array.isArray(drama.sources) ? drama.sources : []
@@ -62,7 +74,7 @@ function rememberDramas(items, rules) {
 
 /** 按 id 读取最近搜索到的剧（刷新页面也能进详情页）。 */
 export function getCachedDrama(id) {
-  if (typeof id !== 'string' || id === '') {
+  if (!isSafeCacheKey(id)) {
     return null
   }
   const entry = readCache()[id]
@@ -71,7 +83,7 @@ export function getCachedDrama(id) {
 
 /** 按 id 读取这部剧对应的规则。 */
 export function getCachedRule(id) {
-  if (typeof id !== 'string' || id === '') {
+  if (!isSafeCacheKey(id)) {
     return null
   }
   const entry = readCache()[id]
@@ -80,7 +92,7 @@ export function getCachedRule(id) {
 
 /** 按 id 读取这部剧的全部来源规则；老缓存没有 rules 字段时退回单条 rule。 */
 export function getCachedRules(id) {
-  if (typeof id !== 'string' || id === '') {
+  if (!isSafeCacheKey(id)) {
     return []
   }
   const entry = readCache()[id]
@@ -95,7 +107,7 @@ export function getCachedRules(id) {
 
 /** 读取某个来源已经解析过的季 / 集，用于播放页切换来源。 */
 export function getCachedSourceDetail(id, ruleId) {
-  if (typeof id !== 'string' || id === '' || typeof ruleId !== 'string' || ruleId === '') {
+  if (!isSafeCacheKey(id) || !isSafeCacheKey(ruleId)) {
     return null
   }
   const entry = readCache()[id]
@@ -111,7 +123,7 @@ export function getCachedSourceDetail(id, ruleId) {
  * 只更新已有剧目，不改变缓存顺序；没有对应缓存时安安静静跳过。
  */
 export function rememberDetail(drama) {
-  if (!drama || typeof drama.id !== 'string' || drama.id === '' || !Array.isArray(drama.seasons)) {
+  if (!drama || !isSafeCacheKey(drama.id) || !Array.isArray(drama.seasons)) {
     return false
   }
   const cache = readCache()
@@ -126,7 +138,7 @@ export function rememberDetail(drama) {
 
 /** 记录某个来源的季 / 集结构，供播放页在来源之间切换后仍能定位同一集。 */
 export function rememberSourceDetail(id, ruleId, seasons) {
-  if (typeof id !== 'string' || id === '' || typeof ruleId !== 'string' || ruleId === '' || !Array.isArray(seasons)) {
+  if (!isSafeCacheKey(id) || !isSafeCacheKey(ruleId) || !Array.isArray(seasons)) {
     return false
   }
   const cache = readCache()
@@ -148,9 +160,10 @@ function hasValue(value) {
   return Boolean(value)
 }
 
-/** 多来源合并键：剧名 + 年份；剧名缺失时退回 id，避免把不同剧错误合并。 */
+/** 多来源合并键：剧名 + 年份；剧名缺失时退回 id / 详情地址，避免把不同剧错误合并。 */
 function dramaGroupKey(drama) {
-  const title = (typeof drama.title === 'string' ? drama.title.trim() : '') || String(drama.id || '')
+  const title = (typeof drama.title === 'string' ? drama.title.trim() : '') ||
+    String(drama.id || drama.detailUrl || '')
   const year = Number(drama.year) > 0 ? Number(drama.year) : 0
   return `${title.toLocaleLowerCase('zh-CN')}|${year}`
 }

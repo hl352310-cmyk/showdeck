@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { formatTime, formatEpisodeLabel, formatPercent } from '../src/utils/format.js'
+import { formatTime, formatEpisodeLabel, formatPercent, dedupeMeta } from '../src/utils/format.js'
 
 describe('formatTime', () => {
   it('0、负数与非法值格式化为 00:00', () => {
@@ -60,5 +60,33 @@ describe('formatPercent', () => {
     assert.equal(formatPercent(undefined), 0)
     assert.equal(formatPercent('abc'), 0)
     assert.equal(formatPercent(Infinity), 0)
+  })
+})
+
+describe('dedupeMeta', () => {
+  it('过滤空值与非字符串，按首次出现顺序去重', () => {
+    assert.deepEqual(
+      dedupeMeta(['2021 年', '美国', '美国', '', '   ', null, undefined, 42, '原版', '2021 年']),
+      ['2021 年', '美国', '原版'],
+    )
+  })
+
+  it('首尾空白先裁剪再去重，卡片不会出现两个相同标签', () => {
+    assert.deepEqual(
+      dedupeMeta([' 2021 年 ', '美国', ' 美国  ', '\t原版\n', '原版']),
+      ['2021 年', '美国', '原版'],
+    )
+  })
+
+  it('保留首次出现顺序', () => {
+    assert.deepEqual(dedupeMeta(['原版', '美国', '原版']), ['原版', '美国'])
+  })
+
+  it('非法输入返回空数组', () => {
+    assert.deepEqual(dedupeMeta(null), [])
+    assert.deepEqual(dedupeMeta(undefined), [])
+    assert.deepEqual(dedupeMeta('字符串'), [])
+    assert.deepEqual(dedupeMeta(42), [])
+    assert.deepEqual(dedupeMeta([]), [])
   })
 })

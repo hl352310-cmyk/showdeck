@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { leavingAfterPause, shouldAutoDismiss } from '../utils/statusDismiss.js'
 
 /** 成功 / 信息消息展示时长，与方案 --toast-duration 同值。 */
 const AUTO_DISMISS_MS = 5000
@@ -29,6 +30,10 @@ export default function StatusMessage({
 }) {
   const [leaving, setLeaving] = useState(false)
   const [dismissed, setDismissed] = useState(false)
+  // 鼠标悬停或焦点落在消息内时暂停倒计时，避免用户还没读完 / 正要点按钮就消失。
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const paused = hovered || focused
   const primaryRef = useRef(null)
 
   const isEmpty = variant === 'empty'
@@ -41,7 +46,9 @@ export default function StatusMessage({
   }, [contentKey])
 
   useEffect(() => {
-    if (!autoDismiss || isEmpty || variant === 'warning' || dismissed) {
+    // 悬停 / 焦点让计时暂停时，已经开始的淡出也要撤销，避免提示卡在半透明状态。
+    setLeaving((current) => leavingAfterPause(paused, current))
+    if (!shouldAutoDismiss({ autoDismiss, isEmpty, variant, dismissed, paused })) {
       return undefined
     }
     const fadeTimer = window.setTimeout(() => setLeaving(true), AUTO_DISMISS_MS)
@@ -50,7 +57,16 @@ export default function StatusMessage({
       window.clearTimeout(fadeTimer)
       window.clearTimeout(hideTimer)
     }
-  }, [autoDismiss, isEmpty, variant, contentKey, dismissed])
+  }, [autoDismiss, isEmpty, variant, contentKey, dismissed, paused])
+
+  /** 焦点在消息内部多个按钮之间移动时不重置暂停状态。 */
+  function handleBlurCapture(event) {
+    const next = event.relatedTarget
+    if (next && event.currentTarget.contains(next)) {
+      return
+    }
+    setFocused(false)
+  }
 
   /*
    * 空态主 CTA / 阻断错误恢复按钮获得焦点，键盘用户不会“迷路”。
@@ -119,7 +135,14 @@ export default function StatusMessage({
   ) : null
 
   return (
-    <div className={classes} role={isEmpty ? 'group' : 'status'}>
+    <div
+      className={classes}
+      role={isEmpty ? 'group' : 'status'}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocusCapture={() => setFocused(true)}
+      onBlurCapture={handleBlurCapture}
+    >
       {title ? <p className={isEmpty ? 'empty-title' : ''}>{title}</p> : null}
       {description ? <p className={isEmpty ? 'status-description' : ''}>{description}</p> : null}
       {children}

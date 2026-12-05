@@ -24,6 +24,9 @@ const METADATA_HOSTNAMES = new Set([
   'kubernetes.default',
   'kubernetes.default.svc',
 ])
+/** 与前端 mediaUrl.js 保持同一口径：本机 / 局域网专用域名与后缀都不访问。 */
+const LOCAL_HOSTNAMES = new Set(['localhost', 'local', 'internal', 'home.arpa'])
+const LOCAL_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa']
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
   'Chrome/122.0 Safari/537.36 DramaHubLocal/0.1'
@@ -177,14 +180,16 @@ export async function resolvePublicTarget(rawUrl, options = {}) {
     throw new FetchError('目标地址不允许包含账号和密码。', 'invalid-url')
   }
 
-  const hostname = stripBrackets(url.hostname.toLowerCase())
+  // 绝对域名可写成结尾带点的形式（localhost. / printer.local. / metadata.），
+  // WHATWG URL 不会归一化它。校验前统一去掉尾点，避免绕过本机 / 内网拦截。
+  const hostname = stripBrackets(url.hostname.toLowerCase()).replace(/\.+$/, '')
   if (isFixtureTarget(url.toString())) {
     return { url, addresses: [hostname] }
   }
   if (METADATA_HOSTNAMES.has(hostname)) {
     throw new FetchError('为了安全，不访问云元数据地址，请更换规则中的站点地址。', 'unsafe-target')
   }
-  if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local')) {
+  if (LOCAL_HOSTNAMES.has(hostname) || LOCAL_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
     throw new FetchError('为了安全，不访问本机或局域网地址，请更换规则中的站点地址。', 'unsafe-target')
   }
   if (net.isIP(hostname) !== 0) {

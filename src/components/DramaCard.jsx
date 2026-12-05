@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useState } from 'react'
-import { formatEpisodeLabel, formatPercent } from '../utils/format.js'
+import { dedupeMeta, formatEpisodeLabel, formatPercent } from '../utils/format.js'
 import { buildDramaCardLabel } from '../utils/accessibility.js'
 
 /**
@@ -14,11 +14,11 @@ function DramaCard({ drama, onClick, progress = null }) {
     setCoverFailed(false)
   }, [drama.id, drama.coverUrl])
 
-  const meta = [
+  const meta = dedupeMeta([
     drama.year ? `${drama.year} 年` : '',
     drama.region || '',
     drama.version || '',
-  ].filter(Boolean)
+  ])
 
   const hasProgress = progress !== null && typeof progress === 'object'
   const percent = hasProgress ? formatPercent(progress.percent) : 0
@@ -53,8 +53,9 @@ function DramaCard({ drama, onClick, progress = null }) {
         {Array.isArray(drama.sources) && drama.sources.length > 1 ? (
           <span className="drama-card-sources">{drama.sources.length} 个来源</span>
         ) : null}
+        {/* 读屏名称由外层按钮统一播报；普通 div 上的 aria-label 不会被可靠朗读。 */}
         {showProgressBar ? (
-          <div className="drama-card-progress" aria-label={`已观看 ${percent}%`}>
+          <div className="drama-card-progress" aria-hidden="true">
             <span className="drama-card-progress-bar"><i style={{ width: `${percent}%` }} /></span>
             <span className="drama-card-progress-text">{percent}%</span>
           </div>

@@ -16,6 +16,15 @@ import { validateMediaUrl } from '../utils/mediaUrl.js'
 import { buildProgressKey } from '../models/schemas.js'
 import { findEpisode, flattenEpisodes } from '../utils/episodes.js'
 import { formatTime } from '../utils/format.js'
+import { shouldHandlePlayerShortcut } from '../utils/playerShortcuts.js'
+import { canAutoHideControls } from '../utils/playerControls.js'
+import { resolveResumePosition } from '../utils/playbackResume.js'
+import {
+  clampVolume,
+  resolveMuteToggle,
+  resolveVolumeDelta,
+  resolveVolumeInput,
+} from '../utils/playerVolume.js'
 
 /** 精确指针设备才启用 hover 时间预览；触摸设备不显示。 */
 const FINE_POINTER =
@@ -121,6 +130,8 @@ export default function PlayerPage() {
   const [pipAvailable, setPipAvailable] = useState(false)
   const [controlsHidden, setControlsHidden] = useState(false)
   const [switchingSource, setSwitchingSource] = useState(false)
+  // 焦点在控件内部时不自动隐藏，避免键盘用户正在按的按钮凭空消失。
+  const [controlsFocusWithin, setControlsFocusWithin] = useState(false)
 
   // P1 第二批：字幕轨。只保存轨道 URL，不保存任何字幕内容。
   const [manualSubtitleUrls, setManualSubtitleUrls] = useState(() => subtitleService.listManualUrls())
@@ -267,7 +278,7 @@ export default function PlayerPage() {
     if (!video) {
       return
     }
-    video.volume = volume
+    video.volume = clampVolume(volume)
     video.muted = muted
     video.playbackRate = SPEEDS[speedIndex]
   }, [volume, muted, speedIndex, playUrl])
@@ -324,9 +335,15 @@ export default function PlayerPage() {
     applyTrackModes()
   }, [selectedSubtitleUrl, subtitleSignature, playUrl])
 
-  // P1：播放中且指针静止后淡出控件；暂停 / 结束 / 错误永远显示；reduce 下不隐藏
+  // P1：播放中且指针静止后淡出控件；暂停 / 结束 / 错误 / 焦点在内 / reduce 下不隐藏
   useEffect(() => {
-    if (REDUCE_MOTION || !playing || error || !playUrl) {
+    if (!canAutoHideControls({
+      focusWithin: controlsFocusWithin,
+      playing,
+      error,
+      playUrl,
+      reduceMotion: REDUCE_MOTION,
+    })) {
       setControlsHidden(false)
       return undefined
     }
@@ -337,7 +354,7 @@ export default function PlayerPage() {
         idleTimerRef.current = null
       }
     }
-  }, [playing, error, playUrl])
+  }, [controlsFocusWithin, playing, error, playUrl])
 
   /** 指针移动 / 键盘 / 焦点变化时立即唤出控件并重新计时。 */
   const wakeControls = useCallback(() => {
@@ -346,17 +363,43 @@ export default function PlayerPage() {
       window.clearTimeout(idleTimerRef.current)
       idleTimerRef.current = null
     }
-    if (REDUCE_MOTION || !playing || error) {
+    if (!canAutoHideControls({
+      focusWithin: controlsFocusWithin,
+      playing,
+      error,
+      playUrl,
+      reduceMotion: REDUCE_MOTION,
+    })) {
       return
     }
     idleTimerRef.current = window.setTimeout(() => setControlsHidden(true), IDLE_MS)
-  }, [playing, error])
+  }, [controlsFocusWithin, playing, error, playUrl])
 
-  const toggleMute = useCallback(() => setMuted((value) => !value), [])
+  /** 焦点进入 / 离开控件区：进入时立即唤出并暂停隐藏计时。 */
+  function handleControlsFocus() {
+    setControlsFocusWithin(true)
+    wakeControls()
+  }
+
+  function handleControlsBlur(event) {
+    if (event.currentTarget.contains(event.relatedTarget)) {
+      return
+    }
+    setControlsFocusWithin(false)
+  }
+
+  // 音量三条入口共用同一套状态规则，避免「静音了却还能调出声音」或「取消静音仍无声」。
+  const toggleMute = useCallback(() => {
+    const next = resolveMuteToggle(volume, muted)
+    setVolume(next.volume)
+    setMuted(next.muted)
+  }, [volume, muted])
 
   const adjustVolume = useCallback((delta) => {
-    setVolume((value) => Math.max(0, Math.min(1, Math.round((value + delta) * 10) / 10)))
-  }, [])
+    const next = resolveVolumeDelta(volume, muted, delta)
+    setVolume(next.volume)
+    setMuted(next.muted)
+  }, [volume, muted])
 
   function handleLoadedMetadata(event) {
     const video = event.currentTarget
@@ -366,13 +409,14 @@ export default function PlayerPage() {
     // 部分浏览器在 metadata 阶段才填充 textTracks，这里再同步一次字幕模式
     applyTrackModes()
     const saved = savedProgressRef.current
-    if (saved && Number(saved.positionSeconds) > 0 && Number(saved.positionSeconds) < total - 5) {
+    const resumeAt = resolveResumePosition(saved, total)
+    if (resumeAt > 0) {
       try {
-        video.currentTime = Number(saved.positionSeconds)
-        positionRef.current = Number(saved.positionSeconds)
-        setCurrentTime(Math.floor(Number(saved.positionSeconds)))
+        video.currentTime = resumeAt
+        positionRef.current = resumeAt
+        setCurrentTime(resumeAt)
         setNotice({
-          text: `已从第 ${Math.floor(Number(saved.positionSeconds) / 60)} 分钟继续播放。`,
+          text: `已从第 ${Math.floor(resumeAt / 60)} 分钟继续播放。`,
           fromStart: true,
         })
       } catch (seekError) {
@@ -619,9 +663,9 @@ export default function PlayerPage() {
   }
 
   function handleVolumeInput(event) {
-    const next = Number(event.target.value)
-    setVolume(next)
-    setMuted(next === 0)
+    const next = resolveVolumeInput(event.target.value)
+    setVolume(next.volume)
+    setMuted(next.muted)
   }
 
   /** 画中画：能力检测失败时给中文提示，不抛错。 */
@@ -810,9 +854,8 @@ export default function PlayerPage() {
   /** 全局快捷键：焦点在输入控件时完全让位，不劫持打字。 */
   useEffect(() => {
     function handleKeyDown(event) {
-      const target = event.target
-      const tag = target && target.tagName ? String(target.tagName).toLowerCase() : ''
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (target && target.isContentEditable)) {
+      // 按钮 / 链接 / 输入框自己的空格与方向键优先，修饰键组合也不劫持。
+      if (!shouldHandlePlayerShortcut(event)) {
         return
       }
       if (!videoRef.current) {
@@ -903,7 +946,8 @@ export default function PlayerPage() {
         onPointerMove={wakeControls}
         onPointerDown={wakeControls}
         onKeyDown={wakeControls}
-        onFocusCapture={wakeControls}
+        onFocusCapture={handleControlsFocus}
+        onBlurCapture={handleControlsBlur}
       >
         <div className="player-stage" aria-busy={loading}>
           {playUrl ? (

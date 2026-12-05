@@ -8,7 +8,10 @@ import { createDefaultRule } from '../models/schemas.js'
  * - 本服务不联网、不读写 localStorage，导入校验仍由 ruleService 负责。
  */
 
-/** 清洗文件名：去掉 Windows / macOS 非法字符，限制长度。 */
+/** Windows 保留设备名，不能作为文件名（含扩展名时同样无效）。 */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
+
+/** 清洗文件名：去掉非法字符、首尾点空格与 Windows 保留名，限制长度。 */
 export function sanitizeFileName(name) {
   const text = typeof name === 'string' ? name : ''
   const cleaned = text
@@ -16,7 +19,14 @@ export function sanitizeFileName(name) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 60)
-  return cleaned || '未命名规则'
+    // Windows 会自动去掉结尾的点和空格；提前处理避免出现「下载成功却找不到文件」
+    .replace(/[. ]+$/g, '')
+    .replace(/^[. ]+/g, '')
+  if (!cleaned) {
+    return '未命名规则'
+  }
+  const baseName = cleaned.split('.')[0]
+  return RESERVED_NAME.test(baseName) ? `_${cleaned}` : cleaned
 }
 
 /** 只保留规则字段与三组选择器里已知的选择器字段。 */

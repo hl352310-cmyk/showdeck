@@ -57,6 +57,22 @@ describe('sanitizeFileName', () => {
     assert.equal(sanitizeFileName('x'.repeat(60)), 'x'.repeat(60))
   })
 
+  it('去掉首尾点与空格，避免 Windows 下载时自动改名或隐藏文件', () => {
+    assert.equal(sanitizeFileName('  规则.json  '), '规则.json')
+    assert.equal(sanitizeFileName('规则...'), '规则')
+    assert.equal(sanitizeFileName('..规则'), '规则')
+    assert.equal(sanitizeFileName('...'), '未命名规则')
+  })
+
+  it('Windows 保留设备名加前缀，带扩展名也同样处理', () => {
+    for (const reserved of ['CON', 'prn', 'AUX', 'nul', 'com1', 'LPT9']) {
+      assert.equal(sanitizeFileName(reserved), `_${reserved}`)
+      assert.equal(sanitizeFileName(`${reserved}.json`), `_${reserved}.json`)
+    }
+    assert.equal(sanitizeFileName('com10'), 'com10')
+    assert.equal(sanitizeFileName('控制台 CON'), '控制台 CON')
+  })
+
   it('空值回退为中文默认名', () => {
     assert.equal(sanitizeFileName(''), '未命名规则')
     assert.equal(sanitizeFileName('   '), '未命名规则')

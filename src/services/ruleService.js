@@ -21,6 +21,7 @@ function readRules() {
   if (!Array.isArray(rules)) {
     return []
   }
+  const seen = new Set()
   return rules
     .filter((rule) => {
       const valid = rule !== null && typeof rule === 'object' && !Array.isArray(rule) &&
@@ -35,6 +36,15 @@ function readRules() {
       name: typeof rule.name === 'string' ? rule.name : '未命名规则',
       siteUrl: typeof rule.siteUrl === 'string' ? rule.siteUrl : '',
     }))
+    .filter((rule) => {
+      // 旧数据或手工改坏的存储里可能出现重复 id：不去掉会让启停 / 删除写错条目。
+      if (seen.has(rule.id)) {
+        console.warn('已跳过一条 id 重复的本地规则，其余规则不受影响。')
+        return false
+      }
+      seen.add(rule.id)
+      return true
+    })
 }
 
 /** 把规则列表写回本地；存储不可用时抛出中文错误，交给页面提示。 */

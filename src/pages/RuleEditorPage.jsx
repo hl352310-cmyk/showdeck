@@ -337,13 +337,27 @@ export default function RuleEditorPage() {
   const [manualCopyText, setManualCopyText] = useState('')
   const manualCopyRef = useRef(null)
 
+  /**
+   * 输入发生变化时清掉上一次的测试结论，避免页面显示的结果与实际表单不符。
+   * 只清结果区，不碰 formError（保存校验的错误仍要留在原地供用户修改）。
+   */
+  function invalidatePreview() {
+    setPreviewResult(null)
+    setPreviewError('')
+    setNotice((previous) => (previous.type === 'success' || previous.type === 'warning'
+      ? { type: 'info', text: '' }
+      : previous))
+  }
+
   /** 修改基本信息字段。 */
   function updateBasic(key, value) {
+    invalidatePreview()
     setForm((previous) => ({ ...previous, [key]: value }))
   }
 
   /** 修改某个选择器组里的字段。 */
   function updateSelector(group, key, value) {
+    invalidatePreview()
     setForm((previous) => ({
       ...previous,
       selectors: {
@@ -539,6 +553,7 @@ export default function RuleEditorPage() {
     }
     event.preventDefault()
     setActiveGroup(PREVIEW_TABS[nextIndex].key)
+    invalidatePreview()
     const nextTab = document.getElementById(`editor-tab-${PREVIEW_TABS[nextIndex].key}`)
     if (nextTab && typeof nextTab.focus === 'function') {
       nextTab.focus({ preventScroll: true })
@@ -686,8 +701,7 @@ export default function RuleEditorPage() {
               tabIndex={activeGroup === tab.key ? 0 : -1}
               onClick={() => {
                 setActiveGroup(tab.key)
-                setPreviewResult(null)
-                setPreviewError('')
+                invalidatePreview()
               }}
               onKeyDown={(event) => handleTabKeyDown(event, index)}
             >
@@ -705,7 +719,10 @@ export default function RuleEditorPage() {
           id="editor-html"
           className="editor-html-input"
           value={htmlText}
-          onChange={(event) => setHtmlText(event.target.value)}
+          onChange={(event) => {
+            invalidatePreview()
+            setHtmlText(event.target.value)
+          }}
           placeholder={'<div class="search-result">\n  <h3><a href="/detail/1">示例剧名</a></h3>\n</div>'}
           aria-label="粘贴一段目标网页的 HTML 来测试，应用不会抓取、上传或保存这段内容"
           spellCheck={false}

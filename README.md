@@ -188,15 +188,15 @@ drama_hub/
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | 运行 `tests/` 下全部用例（当前 **277** 个），输出通过 / 失败数量 |
+| `npm test` | 运行 `tests/` 下全部用例（当前 **352** 个），输出通过 / 失败数量 |
 | `npm run build` | 用 Vite 打包前端到 `dist/`，验证前端代码可正常构建 |
 
 `tests/` 下各测试文件的用途：
 
 | 测试文件 | 覆盖内容 |
 | --- | --- |
-| `episodes.test.js` | 剧集查找与多季扁平化（`findEpisode` / `flattenEpisodes`） |
-| `format.test.js` | 时间、季集标签与百分比格式化边界 |
+| `episodes.test.js` | 剧集查找的字符串季集号归一、乱序 / 重复分集整理与多季扁平化 |
+| `format.test.js` | 时间、季集标签、百分比与元数据标签空白裁剪去重边界 |
 | `mediaUrl.test.js` | 播放地址协议与 SSRF 防护边界 |
 | `parser.test.js` | 搜索页 / 详情页 / 播放页解析与相对地址补全 |
 | `parserReadValue.test.js` | `readValue` 的 text 回退、属性表达式、非法选择器与 data 开关分支 |
@@ -204,14 +204,14 @@ drama_hub/
 | `qaRuleMarketIndependent.test.js` | 规则仓库卡片状态分流与更新动作的独立回归 |
 | `ruleShareService.test.js` | 规则导出文件名清洗与 JSON 导出 |
 | `fetcher.test.js` | 抓取层 DNS 固定、SSRF 地址边界与中文解码（离线） |
-| `accessibility.test.js` | 剧集卡片与「继续观看」卡片读屏名称的字段顺序、进度与脏数据容错 |
+| `accessibility.test.js` | 剧集卡片与「继续观看」卡片读屏名称的字段顺序、来源数一致性、进度与脏数据容错 |
 | `announcer.test.js` | 无障碍播报器在后台标签页与连续播报下的行为 |
 | `repoService.test.js` | 规则仓库来源标识、manifest 解析、坏条目跳过与版本指纹稳定性 |
 | `metadataService.test.js` | 元数据标题归一化、封面装饰、缓存查找与离线降级（不发网络请求） |
 | `calendarService.test.js` | 追剧日程 CRUD、损坏数据跳过与未来 7 天更新计算 |
 | `progressService.test.js` | 观看进度键解析、续看定位、历史汇总、追剧开关与关闭记忆降级 |
-| `storage.test.js` | 本地存储前缀、损坏数据清理、配额失败与隐私模式降级 |
-| `settingsService.test.js` | 设置升级兼容、首次引导判断与可选 Token 边界 |
+| `storage.test.js` | 本地存储前缀、非法键容错、损坏数据清理、配额失败与隐私模式降级 |
+| `settingsService.test.js` | 设置升级兼容、坏设置键不重复引导、可选 Token 边界 |
 | `danmakuService.test.js` | 弹幕设置归一化、屏蔽词过滤、JSON / XML 解析、排序限量与远程失败重试 |
 | `subtitleService.test.js` | 手动字幕地址去重上限、每集选择规范化与轨道合并降级 |
 | `playerShortcuts.test.js` | 播放器快捷键在按钮、输入框与读屏角色上的焦点让位 |
@@ -220,6 +220,15 @@ drama_hub/
 | `playUrlSafety.test.js` | 播放直链入播放器前的公网地址校验与中文错误 |
 | `notificationService.test.js` | 通知授权状态归一化、每日去重与本地发送失败降级 |
 | `navigationState.test.js` | 滚动位置与搜索状态的隐私模式降级、切页读屏名称 |
+| `apiClient.test.js` | 统一响应解包、HTTP / code 错误与中文错误兜底 |
+| `contentService.test.js` | 搜索缓存危险键拒绝、无 id 条目过滤与多来源聚合边界 |
+| `playerVolume.test.js` | 音量 / 静音三条入口的状态规则与零音量恢复 |
+| `statusDismiss.test.js` | 状态提示自动消失条件与悬停暂停时的淡出复位 |
+| `playerControls.test.js` | 播放器控件自动隐藏条件（焦点在内、错误 / 暂停 / reduce 不隐藏） |
+| `playbackResume.test.js` | 续看秒数还原、时长未知与片尾边界 |
+| `ruleService.test.js` | 本地规则重复 id 与损坏条目跳过 |
+| `repoServiceDedupe.test.js` | 仓库订阅重复地址与不安全地址跳过 |
+| `selectorPreview.test.js` | 选择器表达式拆分、`:self` 与非法选择器的中文错误 |
 
 **测试完全离线**：全部用例只使用本地字符串、假数据和已安装的 cheerio，不访问任何站点、不发起网络请求、不采集任何数据，也不写入临时文件；抓取层测试临时设置的运行环境会在结束时恢复。
 

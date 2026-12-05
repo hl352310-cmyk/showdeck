@@ -86,6 +86,13 @@ describe('validateMediaUrl - SSRF 防护边界', () => {
     assertRejected('http://[::ffff:127.0.0.1]/video.mp4', '内网')
   })
 
+  it('结尾带点的本机 / 内网 / 元数据域名同样被拒绝', () => {
+    assertRejected('http://localhost./video.mp4', '本机')
+    assertRejected('http://printer.local./video.mp4', '局域网')
+    assertRejected('http://host.internal./video.mp4', '局域网')
+    assertRejected('http://metadata./latest/meta-data', '云元数据')
+  })
+
   it('与本地域名相似的公网域名不被误杀', () => {
     assert.equal(validateMediaUrl('https://example.localhost.site/video.mp4').ok, true)
     assert.equal(validateMediaUrl('https://localhost.example.com/video.mp4').ok, true)

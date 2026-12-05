@@ -84,6 +84,7 @@ export function listRepos() {
     if (!Array.isArray(raw)) {
       return []
     }
+    const seen = new Set()
     return raw
       .map((item) => {
         if (!isPlainObject(item) || !toText(item.url)) {
@@ -95,6 +96,12 @@ export function listRepos() {
           return null
         }
         const url = check.url
+        // 同一地址在存储里出现多次时只保留第一条，避免重复刷新与重复安装提示。
+        if (seen.has(url)) {
+          console.warn('已跳过一条重复的规则仓库订阅。')
+          return null
+        }
+        seen.add(url)
         return {
           url,
           name: toText(item.name) || '未命名仓库',

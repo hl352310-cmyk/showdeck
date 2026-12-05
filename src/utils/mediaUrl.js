@@ -96,7 +96,9 @@ export function validateMediaUrl(rawUrl) {
     return { ok: false, url: '', message: '地址不允许包含账号和密码。' }
   }
 
-  const hostname = stripBrackets(parsed.hostname.toLowerCase())
+  // DNS 的绝对域名写法允许结尾带点（如 localhost. / printer.local.），
+  // 但 URL 解析器不会把它归一化；若只按字面量判断就会绕过本机与内网拦截。
+  const hostname = stripBrackets(parsed.hostname.toLowerCase()).replace(/\.+$/, '')
   if (hostname === '' || hostname === 'localhost' || METADATA_HOSTNAMES.has(hostname)) {
     return { ok: false, url: '', message: '为了安全，不支持本机、内网或云元数据地址。' }
   }
