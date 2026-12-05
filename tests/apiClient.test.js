@@ -117,4 +117,17 @@ describe('apiClient 响应解包', () => {
     stubFetch(async () => { throw timeout })
     await assert.rejects(get('/api/x'), /请求超时，请稍后重试/)
   })
+
+  it('抛出非 Error 值时也返回带中文 message 的普通错误', async () => {
+    for (const thrown of ['boom', 42, { detail: 'oops' }, null, undefined]) {
+      stubFetch(async () => { throw thrown })
+      for (const request of [() => get('/api/x'), () => post('/api/x', {})]) {
+        await assert.rejects(request(), (error) => {
+          assert.ok(error instanceof Error)
+          assert.equal(error.message, '请求失败，请稍后重试。')
+          return true
+        })
+      }
+    }
+  })
 })

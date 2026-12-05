@@ -57,6 +57,13 @@ describe('parseProgressKey', () => {
     assert.deepEqual(parseProgressKey('d1:x:3'), { dramaId: '', season: 0, episode: 0 })
     assert.deepEqual(parseProgressKey(null), { dramaId: '', season: 0, episode: 0 })
   })
+
+  it('小数、零与带空白的季集号不作为合法进度键', () => {
+    assert.deepEqual(parseProgressKey('d1:1.5:2'), { dramaId: '', season: 0, episode: 0 })
+    assert.deepEqual(parseProgressKey('d1:0:2'), { dramaId: '', season: 0, episode: 0 })
+    assert.deepEqual(parseProgressKey('d1:1: 2 '), { dramaId: '', season: 0, episode: 0 })
+    assert.deepEqual(parseProgressKey('d1:1:Infinity'), { dramaId: '', season: 0, episode: 0 })
+  })
 })
 
 describe('进度存取', () => {

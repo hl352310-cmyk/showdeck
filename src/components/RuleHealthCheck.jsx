@@ -116,6 +116,12 @@ export default function RuleHealthCheck({ rule, onClose = () => {}, onResult = (
           type="text"
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              handleStart()
+            }
+          }}
           placeholder={RULE_HEALTH_FIELD_PLACEHOLDER}
           autoComplete="off"
           spellCheck={false}

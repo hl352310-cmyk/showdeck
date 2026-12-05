@@ -23,6 +23,11 @@ function toSearchParams(params) {
 
 /** 把 fetch 的各类异常统一成中文错误，保持 GET / POST 行为一致。 */
 function normalizeError(error) {
+  // 第三方 polyfill 或测试桩可能抛出字符串 / 对象 / null；统一成带中文 message 的 Error，
+  // 否则页面读取 error.message 会得到 undefined 或直接抛 TypeError。
+  if (!(error instanceof Error)) {
+    return new Error('请求失败，请稍后重试。')
+  }
   if (error.name === 'AbortError') {
     return new Error('请求超时，请稍后重试。')
   }

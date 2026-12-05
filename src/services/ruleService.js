@@ -277,7 +277,10 @@ export function toggle(id) {
   if (index === -1) {
     throw new Error('没有找到这条规则，可能已经被删除了。')
   }
-  const updated = { ...rules[index], enabled: !rules[index].enabled }
+  // 与列表 / 搜索端的口径一致：只有显式 false 才算停用。
+  // 老数据可能没有 enabled 字段，直接取反会把「点击停用」变成继续启用。
+  const wasEnabled = rules[index].enabled !== false
+  const updated = { ...rules[index], enabled: !wasEnabled }
   rules[index] = updated
   writeRules(rules)
   return updated

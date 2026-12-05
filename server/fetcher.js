@@ -126,7 +126,20 @@ function isPrivateIpv6(address) {
   if (value === '::' || value === '::1') return true
   if (/^::ffff:/.test(value)) {
     const mapped = value.slice(7)
-    return net.isIPv4(mapped) ? isPrivateIpv4(mapped) : true
+    if (net.isIPv4(mapped)) {
+      return isPrivateIpv4(mapped)
+    }
+    // URL 解析器会把点分写法压成十六进制：::ffff:192.168.1.1 → ::ffff:c0a8:101。
+    // 每 16 位组装两个字节（c0a8 → 192.168），与前端媒体地址校验保持同一口径。
+    const groups = mapped.split(':')
+    if (groups.length === 2 && groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) {
+      const octets = groups.flatMap((group) => {
+        const number = parseInt(group, 16)
+        return [(number >> 8) & 255, number & 255]
+      })
+      return isPrivateIpv4(octets.join('.'))
+    }
+    return true
   }
   if (/^f[cd][0-9a-f]*:/.test(value)) return true // fc00::/7
   if (/^fe[89ab][0-9a-f]*:/.test(value)) return true // fe80::/10

@@ -54,10 +54,15 @@ export function parseProgressKey(key) {
   if (parts.length < 3) {
     return { dramaId: '', season: 0, episode: 0 }
   }
-  const episode = Number(parts.pop())
-  const season = Number(parts.pop())
+  const rawEpisode = parts.pop()
+  const rawSeason = parts.pop()
+  const episode = Number(rawEpisode)
+  const season = Number(rawSeason)
   const dramaId = parts.join(':')
-  if (!dramaId || !Number.isFinite(season) || !Number.isFinite(episode)) {
+  // 季 / 集必须是正整数；空串会被 Number 当成 0，小数会让进度键和 UI 集号对不上。
+  const validNumber = (value, text) =>
+    Number.isSafeInteger(value) && value > 0 && String(value) === String(text)
+  if (!dramaId || !validNumber(season, rawSeason) || !validNumber(episode, rawEpisode)) {
     return { dramaId: '', season: 0, episode: 0 }
   }
   return { dramaId, season, episode }

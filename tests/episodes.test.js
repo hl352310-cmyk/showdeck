@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { findEpisode, findSeason, flattenEpisodes } from '../src/utils/episodes.js'
+import { findEpisode, findSeason, flattenEpisodes, getSeasonEpisodes } from '../src/utils/episodes.js'
 
 /** 构造一季测试数据。 */
 function makeSeason(index, episodes) {
@@ -123,6 +123,14 @@ describe('flattenEpisodes', () => {
       { index: 1, title: 'A', season: 1 },
       { index: 2, title: 'B', season: 1 },
     ])
+  })
+
+  it('读取分集列表时坏数据统一回退空数组，避免详情页白屏', () => {
+    assert.deepEqual(getSeasonEpisodes(makeSeason(1, 'not-an-array')), [])
+    assert.deepEqual(getSeasonEpisodes({ index: 2, episodes: [null, { index: 1 }, false, 'oops'] }), [{ index: 1 }])
+    assert.deepEqual(getSeasonEpisodes(null), [])
+    assert.deepEqual(getSeasonEpisodes({}), [])
+    assert.deepEqual(getSeasonEpisodes('oops'), [])
   })
 
   it('跳过空季、空分集与非数组数据', () => {

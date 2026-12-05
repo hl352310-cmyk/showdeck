@@ -65,6 +65,8 @@ export default function RulesPage() {
   const [editText, setEditText] = useState('')
   const [editOriginal, setEditOriginal] = useState('')
   const [editError, setEditError] = useState('')
+  // 从体检面板带过来的建议字段，只提示不自动改 JSON，避免误改用户规则。
+  const [editFixTarget, setEditFixTarget] = useState('')
   const [manualCopyText, setManualCopyText] = useState('')
   const [fileBusy, setFileBusy] = useState(false)
   // 规则仓库：订阅只存地址，预览与勾选状态只在本地维护，默认没有任何勾选
@@ -199,6 +201,7 @@ export default function RulesPage() {
     setEditText(text)
     setEditOriginal(text)
     setEditError('')
+    setEditFixTarget(typeof state.fixTarget === 'string' ? state.fixTarget.trim() : '')
   }, [location.key])
 
   /** 进入编辑态后把焦点放进文本框，键盘用户可以立即修改。 */
@@ -1066,6 +1069,11 @@ export default function RulesPage() {
                     <label className="field-label" htmlFor={`rule-edit-${rule.id}`}>
                       编辑规则 JSON（可修改站点地址与选择器）
                     </label>
+                    {editingId === rule.id && editFixTarget ? (
+                      <p className="health-edit-hint" role="status">
+                        体检建议：请优先检查 JSON 中的「{editFixTarget}」字段，改完保存后可重新体检。
+                      </p>
+                    ) : null}
                     <textarea
                       ref={editTextRef}
                       id={`rule-edit-${rule.id}`}

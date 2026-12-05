@@ -21,6 +21,7 @@ export default function SubtitleControls({
   const rootRef = useRef(null)
   const triggerRef = useRef(null)
   const inputId = useId()
+  const inputErrorId = useId()
 
   // 展开时点空白处收起；Esc 收起并把焦点还给触发按钮。
   useEffect(() => {
@@ -141,6 +142,8 @@ export default function SubtitleControls({
               spellCheck={false}
               placeholder="粘贴字幕直链，如 https://…/subtitle.vtt"
               value={inputValue}
+              aria-invalid={Boolean(inputError)}
+              aria-describedby={inputError ? inputErrorId : undefined}
               onChange={(event) => {
                 setInputValue(event.target.value)
                 if (inputError) {
@@ -152,7 +155,7 @@ export default function SubtitleControls({
               添加
             </button>
           </form>
-          {inputError ? <p className="player-add-error">{inputError}</p> : null}
+          {inputError ? <p className="player-add-error" id={inputErrorId} role="status">{inputError}</p> : null}
 
           {manualUrls.length > 0 ? (
             <ul className="player-manage-list" aria-label="已添加的字幕地址">

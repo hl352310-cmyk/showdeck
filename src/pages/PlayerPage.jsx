@@ -805,6 +805,13 @@ export default function PlayerPage() {
       return
     }
     setDanmakuSettings(result.settings)
+    // 屏蔽词在输入框失焦时静默提交，视觉上没有新按钮反馈；读屏必须补一句确认。
+    if (Object.prototype.hasOwnProperty.call(patch || {}, 'blockedKeywords')) {
+      const text = patch.blockedKeywords
+        ? `已更新弹幕屏蔽词：${patch.blockedKeywords}。`
+        : '已清空弹幕屏蔽词。'
+      announceStatus(text)
+    }
   }
 
   /** P1c：添加弹幕地址，服务层负责安全校验、去重与 10 条上限。 */

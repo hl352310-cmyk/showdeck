@@ -5,6 +5,9 @@ import {
   splitExpression,
   validateSelectorExpression,
   extractSearch,
+  extractDetail,
+  extractPlay,
+  runPreview,
 } from '../src/utils/selectorPreview.js'
 
 const originalWindow = globalThis.window
@@ -73,6 +76,139 @@ describe('选择器表达式拆分与校验', () => {
       () => validateSelectorExpression('.item[', '列表项'),
       (error) => error instanceof PreviewError && /列表项/.test(error.message) && /[\u4e00-\u9fff]/.test(error.message),
     )
+  })
+})
+
+/** 构造只够预览逻辑使用的最小 DOM 树，不加载外部资源、不发请求。 */
+function textNode(value) {
+  return { nodeType: 3, nodeValue: value }
+}
+
+function matchesSimple(node, selector) {
+  if (!node || node.nodeType === 3) {
+    return false
+  }
+  if (selector.startsWith('.')) {
+    return String(node.attrs.class || '').split(/\s+/).includes(selector.slice(1))
+  }
+  return node.tag === selector
+}
+
+function element(tag, attrs = {}, children = [], ownText = '') {
+  const childNodes = [textNode(ownText), ...children]
+  return {
+    tag,
+    attrs,
+    childNodes,
+    get textContent() {
+      return childNodes.map((child) => (child.nodeType === 3 ? child.nodeValue : child.textContent)).join('')
+    },
+    getAttribute: (name) => (Object.prototype.hasOwnProperty.call(attrs, name) ? attrs[name] : null),
+    matches: (selector) => matchesSimple({ tag, attrs }, selector),
+    querySelectorAll: (selector) => {
+      const found = []
+      const walk = (parent) => {
+        parent.childNodes.forEach((child) => {
+          if (matchesSimple(child, selector)) {
+            found.push(child)
+          }
+          if (child.childNodes) {
+            walk(child)
+          }
+        })
+      }
+      walk({ childNodes })
+      return found
+    },
+  }
+}
+
+function installTree(body) {
+  globalThis.DOMParser = class {
+    parseFromString() {
+      return { body, documentElement: body, querySelectorAll: body.querySelectorAll }
+    }
+  }
+}
+
+describe('选择器预览的详情与播放分支', () => {
+  it('搜索相对链接按站点地址补全，并跳过重复链接', () => {
+    const body = element('body', {}, [
+      element('div', { class: 'item' }, [
+        element('h3', {}, [], '老友记'),
+        element('a', { href: '/detail/1' }, [], '详情'),
+      ]),
+      element('div', { class: 'item' }, [
+        element('h3', {}, [], '老友记 重复'),
+        element('a', { href: '/detail/1' }, [], '详情'),
+      ]),
+      element('div', { class: 'item' }, [
+        element('h3', {}, [], '另一部剧'),
+        element('a', { href: 'https://site.example/detail/2' }, [], '详情'),
+      ]),
+    ])
+    installTree(body)
+    const result = extractSearch('<html/>', {
+      list: '.item', title: 'h3@text', link: 'a@href', cover: 'img@src', year: 'small@text',
+    }, 'https://site.example/dir/page.html')
+    assert.equal(result.notice, '')
+    assert.deepEqual(result.rows.map((row) => row.title), ['老友记', '另一部剧'])
+    assert.equal(result.rows[0].link, 'https://site.example/detail/1')
+    assert.equal(result.rows[0].cover, '')
+  })
+
+  it('详情选择器按季展开，并按标签文字兜底分集标题', () => {
+    const body = element('body', {}, [
+      element('section', { class: 'season' }, [
+        element('h2', {}, [], '第 1 季'),
+        element('li', { class: 'ep' }, [element('a', { href: '/e/1' })], '第一集'),
+      ]),
+      element('section', { class: 'season' }, [
+        element('h2', {}, [], '第 2 季'),
+        element('li', { class: 'ep' }, [element('a', { href: '/e/2' })], ''),
+      ]),
+    ])
+    installTree(body)
+    const selectors = {
+      seasons: '.season', seasonTitle: 'h2@text', episodes: '.ep',
+      episodeTitle: 'span@text', episodeLink: 'a@href',
+    }
+    const result = runPreview('detail', '<html/>', selectors, 'https://site.example/')
+    assert.equal(result.notice, '')
+    assert.deepEqual(result.rows, [
+      { season: '第 1 季', episode: 1, episodeTitle: '第一集', episodeLink: 'https://site.example/e/1' },
+      { season: '第 2 季', episode: 1, episodeTitle: '第 1 集', episodeLink: 'https://site.example/e/2' },
+    ])
+  })
+
+  it('没有季标签时按单季解析，找不到分集给中文提示', () => {
+    const body = element('body', {}, [
+      element('li', { class: 'ep' }, [], '第一集'),
+    ])
+    installTree(body)
+    const result = extractDetail('<html/>', { episodes: '.ep' }, 'https://site.example/')
+    assert.deepEqual(result.rows, [{
+      season: '第 1 季', episode: 1, episodeTitle: '第一集', episodeLink: '',
+    }])
+    assert.equal(result.notice, '')
+    const empty = extractDetail('<html/>', { episodes: '.missing' })
+    assert.deepEqual(empty.rows, [])
+    assert.match(empty.notice, /分集/)
+  })
+
+  it('播放地址支持相对地址与 data:video，其他协议给中文提示', () => {
+    const video = element('video', { src: '/v/a.mp4' })
+    installTree(element('body', {}, [video]))
+    const selectors = { videoSrc: 'video@src' }
+    assert.deepEqual(runPreview('play', '<html/>', selectors, 'https://site.example/dir/'), {
+      rows: [{ videoSrc: 'https://site.example/v/a.mp4' }], notice: '',
+    })
+    video.attrs.src = 'data:video/mp4;base64,AAAA'
+    assert.equal(extractPlay('<html/>', selectors).rows[0].videoSrc, 'data:video/mp4;base64,AAAA')
+    video.attrs.src = 'javascript:alert(1)'
+    const rejected = extractPlay('<html/>', selectors)
+    assert.deepEqual(rejected.rows, [])
+    assert.match(rejected.notice, /播放地址/)
   })
 })
 

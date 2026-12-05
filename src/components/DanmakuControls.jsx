@@ -41,6 +41,8 @@ export default function DanmakuControls({
   const triggerRef = useRef(null)
   const fileInputRef = useRef(null)
   const urlId = useId()
+  const urlErrorId = useId()
+  const fileErrorId = useId()
   const disclaimerId = useId()
   const opacityId = useId()
   const fontSizeId = useId()
@@ -267,6 +269,8 @@ export default function DanmakuControls({
               spellCheck={false}
               placeholder="粘贴弹幕直链，如 https://…/danmaku.xml"
               value={inputValue}
+              aria-invalid={Boolean(inputError)}
+              aria-describedby={inputError ? urlErrorId : undefined}
               onChange={(event) => {
                 setInputValue(event.target.value)
                 if (inputError) {
@@ -278,7 +282,7 @@ export default function DanmakuControls({
               添加
             </button>
           </form>
-          {inputError ? <p className="player-add-error" role="status">{inputError}</p> : null}
+          {inputError ? <p className="player-add-error" id={urlErrorId} role="status">{inputError}</p> : null}
 
           <div className="player-danmaku-file-row">
             <input
@@ -294,6 +298,7 @@ export default function DanmakuControls({
               type="button"
               className="btn btn-small"
               aria-label="导入本地弹幕文件"
+              aria-describedby={fileError ? fileErrorId : undefined}
               disabled={fileBusy}
               onClick={() => {
                 if (fileInputRef.current) {
@@ -305,7 +310,7 @@ export default function DanmakuControls({
             </button>
             <span className="player-extra-hint">.xml / .json，仅在本机读取</span>
           </div>
-          {fileError ? <p className="player-add-error" role="status">{fileError}</p> : null}
+          {fileError ? <p id={fileErrorId} className="player-add-error" role="status">{fileError}</p> : null}
 
           {sources.length > 0 ? (
             <ul className="player-manage-list" aria-label="已添加的弹幕源">

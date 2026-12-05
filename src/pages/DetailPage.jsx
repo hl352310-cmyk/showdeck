@@ -12,7 +12,7 @@ import settingsService from '../services/settingsService.js'
 import metadataService from '../services/metadataService.js'
 import { buildProgressKey, TMDB_ATTRIBUTION_TEXT } from '../models/schemas.js'
 import { formatEpisodeLabel, formatTime } from '../utils/format.js'
-import { findEpisode, findSeason } from '../utils/episodes.js'
+import { findEpisode, findSeason, getSeasonEpisodes } from '../utils/episodes.js'
 
 /**
  * 剧集详情：季 Tab → 分集列表 的三级导航。
@@ -74,9 +74,8 @@ export default function DetailPage() {
     : Array.isArray(initialDrama && initialDrama.sources) ? initialDrama.sources : []
   const seasons = drama && Array.isArray(drama.seasons) ? drama.seasons : []
   const currentSeason = findSeason(seasons, activeSeason) || seasons[0] || null
-  const episodeStagger = useStaggerReady(
-    currentSeason && Array.isArray(currentSeason.episodes) ? currentSeason.episodes.length : 0,
-  )
+  const seasonEpisodes = getSeasonEpisodes(currentSeason)
+  const episodeStagger = useStaggerReady(seasonEpisodes.length)
 
   // 从播放器带回来的中文提示需要播报一次，之后本地操作照常覆盖它。
   useEffect(() => {
@@ -566,7 +565,7 @@ export default function DetailPage() {
                   onKeyDown={(event) => handleTabKeyDown(event, index)}
                 >
                   {season.title || `第 ${season.index} 季`}
-                  <span className="tab-count">{Array.isArray(season.episodes) ? season.episodes.length : 0}</span>
+                  <span className="tab-count">{getSeasonEpisodes(season).length}</span>
                 </button>
               )
             })}
@@ -592,9 +591,9 @@ export default function DetailPage() {
         ) : null}
 
         {!skeletonVisible && currentSeason ? (
-          currentSeason.episodes.length > 0 ? (
-            <ul className={`episode-list${episodeStagger ? ' stagger-list' : ''}${(currentSeason.episodes || []).length > 30 ? ' long-list' : ''}`}>
-              {currentSeason.episodes.map((episode) => {
+          seasonEpisodes.length > 0 ? (
+            <ul className={`episode-list${episodeStagger ? ' stagger-list' : ''}${seasonEpisodes.length > 30 ? ' long-list' : ''}`}>
+              {seasonEpisodes.map((episode) => {
                 const key = buildProgressKey(dramaId, currentSeason.index, episode.index)
                 const progress = progressMap.get(key) || null
                 const watched = Boolean(progress && (progress.completed || progress.percent >= 95))

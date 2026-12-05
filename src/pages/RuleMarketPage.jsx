@@ -412,6 +412,7 @@ export default function RuleMarketPage() {
             aria-label="清除搜索"
             onClick={() => {
               setQuery('')
+              announceStatus('已清空规则搜索词。')
               if (searchRef.current) {
                 searchRef.current.focus({ preventScroll: true })
               }

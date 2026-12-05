@@ -63,6 +63,20 @@ describe('resolvePublicTarget 的 SSRF 边界', () => {
     })
   })
 
+  it('拒绝 IPv4 映射 IPv6 的内网十六进制写法，放行公网映射写法', async () => {
+    await inProduction(async () => {
+      for (const target of [
+        'http://[::ffff:c0a8:101]/',
+        'http://[::ffff:7f00:1]/',
+        'http://[::ffff:a9fe:a9fe]/',
+      ]) {
+        await expectFetchError(() => resolvePublicTarget(target), 'unsafe-target')
+      }
+      const publicTarget = await resolvePublicTarget('http://[::ffff:0808:0808]/')
+      assert.equal(publicTarget.url.hostname, '[::ffff:808:808]')
+    })
+  })
+
   it('拒绝 RFC 5737 文档示例网段', async () => {
     await inProduction(async () => {
       const targets = [

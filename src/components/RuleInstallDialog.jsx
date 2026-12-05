@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import { RULE_REPOSITORY_DISCLAIMER_TEXT } from '../models/schemas.js'
 import { announceError } from '../utils/announcer.js'
 import { countSelectorGroups } from '../utils/ruleMarket.js'
@@ -20,6 +20,7 @@ export default function RuleInstallDialog({
   const closeRef = useRef(null)
   const onCloseRef = useRef(onClose)
   const busyRef = useRef(false)
+  const errorId = useId()
   const [acknowledged, setAcknowledged] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -127,7 +128,7 @@ export default function RuleInstallDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="market-dialog-title"
-        aria-describedby="market-dialog-notice"
+        aria-describedby={error ? `market-dialog-notice ${errorId}` : 'market-dialog-notice'}
       >
         <div className="preview-head">
           <div className="preview-head-text">
@@ -194,7 +195,7 @@ export default function RuleInstallDialog({
           </label>
 
           {error ? (
-            <p className="message message-error market-dialog-error" role="status">
+            <p id={errorId} className="message message-error market-dialog-error" role="status">
               {error}
             </p>
           ) : null}
@@ -205,6 +206,7 @@ export default function RuleInstallDialog({
               className="btn btn-primary"
               onClick={handleConfirm}
               disabled={!acknowledged || busy}
+              aria-describedby={error ? errorId : undefined}
             >
               {busy ? (isUpdate ? '正在更新…' : '正在安装…') : confirmLabel}
             </button>

@@ -274,14 +274,20 @@ export default function SettingsPage() {
           />
         </div>
         <div className="button-row meta-actions">
-          <button type="button" className="btn btn-small btn-primary" onClick={handleSaveToken}>
+          <button
+            type="button"
+            className="btn btn-small btn-primary"
+            onClick={handleSaveToken}
+            disabled={!tokenDraft.trim()}
+            title={!tokenDraft.trim() ? '请先填写 Token；清空请点「清除」' : undefined}
+          >
             保存
           </button>
           <button
             type="button"
             className="btn btn-small"
             onClick={handleClearToken}
-            disabled={!metaConfigured && !tokenDraft}
+            disabled={!metaConfigured && !tokenDraft.trim()}
           >
             清除
           </button>

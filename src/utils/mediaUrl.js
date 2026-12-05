@@ -36,7 +36,7 @@ function isPrivateIpv4(address) {
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
     return true
   }
-  const [a, b] = parts
+  const [a, b, c] = parts
   if (a === 0 || a === 10 || a === 127) return true
   if (a === 169 && b === 254) return true // 含 169.254.169.254 / 169.254.170.2 云元数据
   if (a === 172 && b >= 16 && b <= 31) return true
@@ -44,6 +44,11 @@ function isPrivateIpv4(address) {
   if (a === 100 && b >= 64 && b <= 127) return true // 含阿里云 100.100.100.200
   if (a === 198 && (b === 18 || b === 19)) return true
   if (a === 192 && b === 0) return true
+  // RFC 5737 文档示例段：与服务端 server/fetcher.js 保持同一口径。
+  // 这类地址不是真实公网目标，放行只会得到无效播放 / 字幕链接。
+  if (a === 192 && b === 88 && c === 99) return true
+  if (a === 198 && b === 51 && c === 100) return true
+  if (a === 203 && b === 0 && c === 113) return true
   if (a >= 224) return true
   return false
 }
@@ -54,7 +59,22 @@ function isPrivateIpv6(address) {
   if (value === '::' || value === '::1') return true
   if (value.startsWith('::ffff:')) {
     const mapped = value.slice(7)
-    return IPV4_PATTERN.test(mapped) ? isPrivateIpv4(mapped) : true
+    if (IPV4_PATTERN.test(mapped)) {
+      return isPrivateIpv4(mapped)
+    }
+    // WHATWG URL 会把点分十进制压成十六进制：::ffff:192.168.1.1 → ::ffff:c0a8:101。
+    // 只看点分写法会让内网地址通过前端校验，这里把两组十六进制还原成 IPv4 再判断。
+    const groups = mapped.split(':')
+    if (groups.length === 2 && groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) {
+      // 每组 16 位装两个字节：c0a8 → 192.168，0808 → 8.8。
+      const octets = groups.flatMap((group) => {
+        const value = parseInt(group, 16)
+        return [(value >> 8) & 255, value & 255]
+      })
+      return isPrivateIpv4(octets.join('.'))
+    }
+    // 不是可识别的 IPv4 映射形式时一律拒绝，不给未知写法留缝隙。
+    return true
   }
   if (/^f[cd][0-9a-f]*:/.test(value)) return true // fc00::/7
   if (/^fe[89ab][0-9a-f]*:/.test(value)) return true // fe80::/10

@@ -16,6 +16,18 @@ function normalizeIndex(value) {
   return null
 }
 
+/**
+ * 读取一季的分集列表，永远返回数组。
+ * 追剧档案 / 搜索缓存里可能留有旧版本写坏的数据（episodes 是字符串或对象），
+ * 详情页直接用 .length / .map 会让整页白屏；这里在展示层统一兜底。
+ */
+export function getSeasonEpisodes(season) {
+  if (!season || typeof season !== 'object' || !Array.isArray(season.episodes)) {
+    return []
+  }
+  return season.episodes.filter((item) => item !== null && typeof item === 'object' && !Array.isArray(item))
+}
+
 /** 数据项与期望序号是否一致（两侧都归一后再比较）。 */
 function matchesIndex(item, expected) {
   const actual = normalizeIndex(item && item.index)

@@ -7,6 +7,7 @@ import { pageLabel, readScroll, writeScroll } from '../utils/navigationState.js'
  *
  * - PUSH / REPLACE：滚顶、焦点落新页 h1、播放带位移的入场动画；
  * - POP：恢复该路径上次离开时的 scrollY，播放纯淡入（无位移），避免同帧抖动；
+ *   焦点同样落到新页 h1（preventScroll，不干扰滚动恢复），避免键盘 / 读屏留在旧页。
  * - 滚动位置持续写入 sessionStorage，离开时再补写一次，保证后退恢复准确。
  *
  * 用 useLayoutEffect 在浏览器绘制前完成滚动与焦点，避免顶部闪烁。
@@ -33,14 +34,16 @@ export default function RouteView({ children, pathname = '', navigationType = 'P
       } catch (error) {
         window.scrollTo(0, 0)
       }
-      const heading = root.querySelector('h1') || root.querySelector('.page')
-      if (heading) {
-        if (!heading.hasAttribute('tabindex')) {
-          heading.setAttribute('tabindex', '-1')
-        }
-        if (typeof heading.focus === 'function') {
-          heading.focus({ preventScroll: true })
-        }
+    }
+
+    // 无论前进还是后退，活动元素都必须属于当前页；后退时 preventScroll 保住恢复的滚动位置。
+    const heading = root.querySelector('h1') || root.querySelector('.page')
+    if (heading) {
+      if (!heading.hasAttribute('tabindex')) {
+        heading.setAttribute('tabindex', '-1')
+      }
+      if (typeof heading.focus === 'function') {
+        heading.focus({ preventScroll: true })
       }
     }
 

@@ -32,7 +32,7 @@
   --color-primary-solid-hover: #705fe6;
   --color-on-primary: #ffffff;
   --color-primary-accent: #a99cff;
-  --color-text-subtle: #798196;
+  --color-text-subtle: #858da1; /* 在 surface 上 ≥ 4.8:1，满足小字 AA */
   --color-border-strong: rgba(139, 123, 255, 0.45);
   --color-divider: rgba(255, 255, 255, 0.07);
   --color-stage: #05060a;
@@ -122,7 +122,7 @@
   --color-primary-solid-hover: #4a3cc4;
   --color-on-primary: #ffffff;
   --color-primary-accent: #4334c4;
-  --color-text-subtle: #7b8497;
+  --color-text-subtle: #616b80; /* 在白底与浅灰底上均 ≥ 4.9:1 */
   --color-border-strong: rgba(91, 75, 214, 0.38);
   --color-divider: rgba(20, 26, 45, 0.08);
   --color-stage: #05060a;
@@ -5007,6 +5007,18 @@ textarea.editor-input {
 .health-stage-detail {
   margin: var(--space-1) 0 0;
   color: var(--color-text-muted);
+  font-size: var(--font-caption);
+  line-height: 1.6;
+}
+
+/* 体检「去修改」带来的字段建议：紧贴 JSON 编辑框，不自动改用户内容 */
+.health-edit-hint {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
   font-size: var(--font-caption);
   line-height: 1.6;
 }

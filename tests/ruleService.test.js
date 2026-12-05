@@ -49,6 +49,25 @@ afterEach(() => {
   }
 })
 
+describe('规则启停状态', () => {
+  it('缺少 enabled 字段时首次点击正确停用', async () => {
+    const legacy = rule('legacy', '旧版本规则')
+    delete legacy.enabled
+    seed([legacy])
+    const service = await freshService()
+    assert.equal(service.list()[0].enabled, undefined)
+    assert.equal(service.toggle('legacy').enabled, false)
+    assert.equal(service.toggle('legacy').enabled, true)
+  })
+
+  it('显式 false 与 true 正常互换', async () => {
+    seed([rule('off', '停用中', false), rule('on', '启用中', true)])
+    const service = await freshService()
+    assert.equal(service.toggle('off').enabled, true)
+    assert.equal(service.toggle('on').enabled, false)
+  })
+})
+
 describe('本地规则读取去重', () => {
   it('重复 id 只保留第一条，启停不会写错规则', async () => {
     seed([rule('same', '先导入的'), rule('same', '重复副本', true), rule('other', '另一条')])
