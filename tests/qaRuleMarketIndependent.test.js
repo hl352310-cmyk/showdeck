@@ -18,6 +18,11 @@ import {
   findLocalMatch,
   normalizeSite,
   pickMatchingRule,
+  safeLinkHref,
+  describeRefreshDisabled,
+  describeConfirmDisabled,
+  describeMarketEmpty,
+  describeMarketSearchHint,
 } from '../src/utils/ruleMarket.js'
 
 const REPO_URL = 'https://example.com/repo/index.json'
@@ -275,6 +280,14 @@ function mountMarketPage(scenario) {
       announceStatus: (text) => { calls.notices.push(text) },
     },
     '../utils/ruleMarket.js': { __esModule: true, ...ruleMarketModule },
+    '../utils/controlHints.js': {
+      __esModule: true,
+      describeTemplateEnableDisabled: (count, max = 5) => (
+        Number(count) >= Number(max)
+          ? `规则已满（${count}/${max}），请先删除不需要的规则再启用模板。`
+          : ''
+      ),
+    },
     '../utils/useStaggerReady.js': { __esModule: true, default: () => false },
   }
 
@@ -338,6 +351,11 @@ const ruleMarketModule = {
   }),
   filterMarketItems: (items) => items,
   originText: () => '来源占位',
+  safeLinkHref,
+  describeRefreshDisabled,
+  describeConfirmDisabled,
+  describeMarketEmpty,
+  describeMarketSearchHint,
 }
 
 describe('QA 独立验证 · updateItem 真实执行', () => {

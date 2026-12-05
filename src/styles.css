@@ -2994,6 +2994,13 @@ a {
   font-size: var(--font-caption);
 }
 
+.player-track-empty {
+  padding: var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--font-caption);
+  border-bottom: 1px solid var(--color-divider);
+}
+
 .player-add-form {
   display: flex;
   align-items: center;

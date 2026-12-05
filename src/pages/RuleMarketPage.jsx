@@ -19,14 +19,19 @@ import { announceStatus } from '../utils/announcer.js'
 import {
   buildMarketItems,
   countMarketStates,
+  describeMarketEmpty,
+  describeMarketSearchHint,
+  describeRefreshDisabled,
   filterMarketItems,
   findLocalMatch,
   normalizeSite,
   originText,
   pickMatchingRule,
+  safeLinkHref,
   toText,
 } from '../utils/ruleMarket.js'
 import useStaggerReady from '../utils/useStaggerReady.js'
+import { describeTemplateEnableDisabled } from '../utils/controlHints.js'
 
 /** 纯本地读取快照：页面首屏零网络请求，只有用户点刷新才拉取仓库。 */
 function readSnapshot() {
@@ -153,9 +158,14 @@ export default function RuleMarketPage() {
   const staggerReady = useStaggerReady(filtered.length)
 
   const rulesFull = snapshot.localRules.length >= MAX_RULES
+  // 「停用」并不会释放规则名额，旧文案会误导用户；与规则页统一为「删除后再试」。
+  const installLimitHint = describeTemplateEnableDisabled(snapshot.localRules.length, MAX_RULES)
   const hasRepos = snapshot.repos.length > 0
+  const refreshHint = describeRefreshDisabled(snapshot.repos.length, refreshing)
   const noCacheRepos = snapshot.repos.filter((repo) => !snapshot.caches[toText(repo.url)])
   const searching = toText(query) !== debouncedQuery
+  const emptyText = describeMarketEmpty(filter, debouncedQuery)
+  const searchHint = describeMarketSearchHint(searching)
 
   // 300ms 防抖：查询词变化期间保留上一批结果，不清空列表、不显示骨架。
   useEffect(() => {
@@ -354,8 +364,8 @@ export default function RuleMarketPage() {
         type="button"
         className="market-action-btn is-install"
         disabled={disabled}
-        aria-describedby={disabled ? 'market-rule-limit' : undefined}
-        title={disabled ? '本地最多 5 条规则，请先停用或删除一条' : undefined}
+        aria-describedby={disabled && installLimitHint ? 'market-rule-limit' : undefined}
+        title={installLimitHint || undefined}
         onClick={() => setDialog({ mode: 'install', item })}
       >
         安装
@@ -391,7 +401,7 @@ export default function RuleMarketPage() {
         {RULE_REPOSITORY_DISCLAIMER_TEXT}
       </div>
 
-      <div className="market-search" role="search">
+      <div className="market-search" role="search" aria-busy={searching}>
         <span className="market-search-icon" aria-hidden="true"><SearchIcon /></span>
         <input
           ref={searchRef}
@@ -400,8 +410,9 @@ export default function RuleMarketPage() {
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索规则名称、站点或作者"
-          aria-label="搜索规则名称、站点或作者"
+          placeholder="搜索规则名称、站点、作者或描述"
+          aria-label="搜索规则名称、站点、作者或描述"
+          aria-describedby="market-search-hint"
           autoComplete="off"
           spellCheck={false}
         />
@@ -422,6 +433,7 @@ export default function RuleMarketPage() {
           </button>
         ) : null}
       </div>
+      <p id="market-search-hint" className="sr-only">{searchHint}</p>
 
       <div className="market-toolbar">
         <div className="market-filters" role="group" aria-label="规则筛选">
@@ -458,18 +470,18 @@ export default function RuleMarketPage() {
             type="button"
             className="market-refresh"
             aria-label="刷新仓库列表"
-            title="刷新仓库列表"
+            aria-describedby={refreshHint ? 'market-refresh-hint' : undefined}
+            title={refreshHint || '刷新仓库列表'}
             onClick={handleRefresh}
-            disabled={refreshing || !hasRepos}
+            disabled={Boolean(refreshHint)}
           >
             <RefreshIcon />
           </button>
         </div>
       </div>
 
-      <p id="market-rule-limit" className="sr-only">
-        本地最多 5 条规则，请先停用或删除一条
-      </p>
+      {installLimitHint ? <p id="market-rule-limit" className="sr-only">{installLimitHint}</p> : null}
+      <p id="market-refresh-hint" className="sr-only">{refreshHint}</p>
 
       {notice.text && notice.type !== 'error' ? (
         <StatusMessage
@@ -561,10 +573,8 @@ export default function RuleMarketPage() {
         <StatusMessage
           variant="empty"
           autoFocus
-          title={debouncedQuery
-            ? `没有找到与『${debouncedQuery}』匹配的规则`
-            : '没有符合条件的规则'}
-          description="换个关键词，或清空筛选查看全部规则。"
+          title={emptyText.title}
+          description={emptyText.description}
           primary={{ label: '清空筛选', onClick: clearFilters }}
         />
       ) : (
@@ -585,15 +595,21 @@ export default function RuleMarketPage() {
                 <div className="market-card-sub">
                   <span className="market-card-host" title={item.siteUrl || undefined}>{item.siteHost}</span>
                   <span aria-hidden="true">·</span>
-                  <a
-                    className="market-card-source"
-                    href={item.repoUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={item.repoUrl}
-                  >
-                    {item.source}
-                  </a>
+                  {safeLinkHref(item.repoUrl) ? (
+                    <a
+                      className="market-card-source"
+                      href={safeLinkHref(item.repoUrl)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={item.repoUrl}
+                    >
+                      {item.source}
+                    </a>
+                  ) : (
+                    <span className="market-card-source" title={item.repoUrl}>
+                      {item.source}
+                    </span>
+                  )}
                   {item.author ? (
                     <>
                       <span aria-hidden="true">·</span>

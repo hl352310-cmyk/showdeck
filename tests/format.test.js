@@ -38,6 +38,12 @@ describe('formatEpisodeLabel', () => {
     assert.equal(formatEpisodeLabel(-1, -2), 'S0E0')
     assert.equal(formatEpisodeLabel(null, undefined), 'S0E0')
   })
+
+  it('无穷大等脏数据不拼进标签', () => {
+    assert.equal(formatEpisodeLabel(Infinity, 3), 'S0E3')
+    assert.equal(formatEpisodeLabel(1, -Infinity), 'S1E0')
+    assert.equal(formatEpisodeLabel(NaN, NaN), 'S0E0')
+  })
 })
 
 describe('formatPercent', () => {

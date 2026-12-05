@@ -66,5 +66,14 @@ export function openExternally(videoUrl, mode = 'default', subtitleUrl = '') {
   }
 }
 
-const externalPlayerService = { EXTERNAL_PLAYERS, buildTargetUrl, openExternally }
+/**
+ * 外部播放器菜单是否应当显示。
+ * 切集或地址失效时控件会被临时禁用；若只靠渲染层 &&，open 状态会残留，
+ * 等地址恢复后旧菜单突然弹出，用户会以为刚点过「选择外部播放器」。
+ */
+export function shouldShowExternalMenu(open, disabled) {
+  return Boolean(open) && !Boolean(disabled)
+}
+
+const externalPlayerService = { EXTERNAL_PLAYERS, buildTargetUrl, openExternally, shouldShowExternalMenu }
 export default externalPlayerService

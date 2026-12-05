@@ -6,6 +6,8 @@ import RuleHealthCheck from '../components/RuleHealthCheck.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
 import TemplatePreview from '../components/TemplatePreview.jsx'
 import { announceStatus } from '../utils/announcer.js'
+import { describeExportAllDisabled, describeRepoActionDisabled, describeRepoImportDisabled, describeRepoRuleDisabled, describeRuleFileDisabled, describeRuleImportDisabled, describeTemplateEnableDisabled } from '../utils/controlHints.js'
+import { describeFixTargetHint } from '../utils/ruleEditHint.js'
 import useStaggerReady from '../utils/useStaggerReady.js'
 import sampleRule from '../data/sampleRule.json'
 import {
@@ -578,6 +580,8 @@ export default function RulesPage() {
     setEditText(text)
     setEditOriginal(text)
     setEditError('')
+    // 手动进入编辑时不能沿用上一条规则体检带来的建议字段。
+    setEditFixTarget('')
   }
 
   /** 保存编辑：校验失败时保留输入并把焦点还给文本框。 */
@@ -588,6 +592,7 @@ export default function RulesPage() {
       setEditText('')
       setEditOriginal('')
       setEditError('')
+      setEditFixTarget('')
       refreshRules()
       invalidateHealth(id)
       const text = `规则「${rule.name}」已保存。`
@@ -610,6 +615,7 @@ export default function RulesPage() {
     setEditText('')
     setEditOriginal('')
     setEditError('')
+    setEditFixTarget('')
     restoreEditFocus()
   }
 
@@ -632,6 +638,13 @@ export default function RulesPage() {
   // 启用内置模板、粘贴导入与仓库导入共用 5 条上限；满额时提前禁用，避免无效点击
   const rulesFull = rules.length >= MAX_RULES
   const selectionLimit = Math.max(0, MAX_RULES - rules.length)
+  const editFixHint = describeFixTargetHint(editFixTarget)
+  const importHint = describeRuleImportDisabled(inputText, rules.length, MAX_RULES)
+  const sampleHint = describeRuleImportDisabled(SAMPLE_TEXT, rules.length, MAX_RULES)
+  const fileHint = describeRuleFileDisabled(fileBusy, rules.length, MAX_RULES)
+  const exportHint = describeExportAllDisabled(rules.length)
+  const templateEnableHint = describeTemplateEnableDisabled(rules.length, MAX_RULES)
+  const repoAddBusyHint = describeRepoActionDisabled(Boolean(repoBusyUrl))
 
   const templateStagger = useStaggerReady(templates.length)
   const ruleStagger = useStaggerReady(rules.length)
@@ -693,7 +706,7 @@ export default function RulesPage() {
           />
         ) : (
           <ul className={`template-list${templateStagger ? ' stagger-list' : ''}`}>
-            {templates.map((template) => (
+            {templates.map((template, templateIndex) => (
               <li className="template-option" key={template.id}>
                 <div className="template-option-text">
                   <strong>{template.name}</strong>
@@ -712,10 +725,14 @@ export default function RulesPage() {
                     className="btn btn-small btn-secondary"
                     onClick={() => handleEnableTemplate(template)}
                     disabled={rulesFull}
-                    title={rulesFull ? `规则已满（${rules.length}/${MAX_RULES}），请先删除不需要的规则` : undefined}
+                    aria-describedby={templateEnableHint ? `template-enable-hint-${templateIndex}` : undefined}
+                    title={templateEnableHint || undefined}
                   >
                     启用
                   </button>
+                  {templateEnableHint ? (
+                    <span id={`template-enable-hint-${templateIndex}`} className="sr-only">{templateEnableHint}</span>
+                  ) : null}
                 </div>
               </li>
             ))}
@@ -754,9 +771,16 @@ export default function RulesPage() {
               spellCheck={false}
               autoComplete="off"
             />
-            <button type="submit" className="btn btn-primary" disabled={Boolean(repoBusyUrl)}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={Boolean(repoBusyUrl)}
+              aria-describedby={repoAddBusyHint ? 'repo-add-busy-hint' : undefined}
+              title={repoAddBusyHint || undefined}
+            >
               {repoBusyUrl ? '正在拉取…' : '添加并预览'}
             </button>
+            {repoAddBusyHint ? <span id="repo-add-busy-hint" className="sr-only">{repoAddBusyHint}</span> : null}
           </div>
           <p className="import-hint">
             支持 GitHub Raw、Gist 或你自己的静态托管；只读取你提供的文件，应用不内置、不推荐任何仓库。
@@ -781,11 +805,13 @@ export default function RulesPage() {
           />
         ) : (
           <ul className="repo-list">
-            {repos.map((repo) => {
+            {repos.map((repo, repoIndex) => {
               const preview = repoPreviews[repo.url]
               const selectedIds = Array.isArray(repoSelected[repo.url]) ? repoSelected[repo.url] : []
               const pending = pendingUpdates[repo.url]
               const busy = repoBusyUrl === repo.url
+              const busyHint = describeRepoActionDisabled(busy)
+              const repoImportHint = describeRepoImportDisabled(selectedIds.length, rules.length, MAX_RULES)
               return (
                 <li className="repo-item" key={repo.url}>
                   <div className="repo-item-head">
@@ -800,12 +826,27 @@ export default function RulesPage() {
                   </div>
 
                   <div className="button-row repo-actions">
-                    <button type="button" className="btn btn-small" onClick={() => handlePreviewRepo(repo)} disabled={busy}>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() => handlePreviewRepo(repo)}
+                      disabled={busy}
+                      aria-describedby={busyHint ? `repo-busy-hint-${repoIndex}` : undefined}
+                      title={busyHint || undefined}
+                    >
                       预览规则
                     </button>
-                    <button type="button" className="btn btn-small" onClick={() => handleRefreshRepo(repo)} disabled={busy}>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() => handleRefreshRepo(repo)}
+                      disabled={busy}
+                      aria-describedby={busyHint ? `repo-busy-hint-${repoIndex}` : undefined}
+                      title={busyHint || undefined}
+                    >
                       {busy ? '拉取中…' : '刷新'}
                     </button>
+                    {busyHint ? <span id={`repo-busy-hint-${repoIndex}`} className="sr-only">{busyHint}</span> : null}
                     <ConfirmButton
                       message={`确认取消订阅仓库「${repo.name}」？已导入的规则不会被删除。`}
                       ariaLabel={`取消订阅仓库「${repo.name}」`}
@@ -848,19 +889,28 @@ export default function RulesPage() {
                       ) : (
                         <>
                           <ul className="repo-rule-list">
-                            {preview.rules.map((rule) => (
+                            {preview.rules.map((rule, ruleIndex) => {
+                              const checked = selectedIds.includes(rule.id)
+                              const ruleHint = describeRepoRuleDisabled(
+                                rule.alreadyImported,
+                                rules.length,
+                                MAX_RULES,
+                                checked,
+                                selectedIds.length,
+                              )
+                              const hintId = `repo-rule-hint-${repoIndex}-${ruleIndex}`
+                              return (
                               <li className={`repo-rule-option${rule.alreadyImported ? ' is-imported' : ''}`} key={rule.id}>
                                 <label className="repo-rule-label">
                                   <input
                                     type="checkbox"
-                                    checked={selectedIds.includes(rule.id)}
-                                    disabled={
-                                      rule.alreadyImported ||
-                                      rulesFull ||
-                                      (!selectedIds.includes(rule.id) && selectedIds.length >= selectionLimit)
-                                    }
+                                    checked={checked}
+                                    disabled={Boolean(ruleHint)}
+                                    aria-describedby={ruleHint ? hintId : undefined}
+                                    title={ruleHint || undefined}
                                     onChange={() => handleToggleRepoRule(repo.url, rule.id)}
                                   />
+                                  {ruleHint ? <span id={hintId} className="sr-only">{ruleHint}</span> : null}
                                   <span className="repo-rule-info">
                                     <strong>{rule.name}</strong>
                                     <span className="repo-rule-meta">版本 {rule.version} · {rule.siteUrl}</span>
@@ -871,18 +921,23 @@ export default function RulesPage() {
                                   {rule.alreadyImported ? '已导入' : '未导入'}
                                 </span>
                               </li>
-                            ))}
+                              )
+                            })}
                           </ul>
                           <div className="button-row">
                             <button
                               type="button"
                               className="btn btn-small btn-primary"
                               onClick={() => handleImportRepoRules(repo)}
-                              disabled={selectedIds.length === 0 || rulesFull}
-                              title={rulesFull ? `规则已满（${rules.length}/${MAX_RULES}），请先删除不需要的规则` : undefined}
+                              disabled={Boolean(repoImportHint)}
+                              aria-describedby={repoImportHint ? `repo-import-hint-${repoIndex}` : undefined}
+                              title={repoImportHint || undefined}
                             >
                               导入选中规则{selectedIds.length > 0 ? `（${selectedIds.length}）` : ''}
                             </button>
+                            {repoImportHint
+                              ? <span id={`repo-import-hint-${repoIndex}`} className="sr-only">{repoImportHint}</span>
+                              : null}
                             <span className="repo-hint">
                               勾选后才会写入本地规则列表；当前还可选 {selectionLimit} 条（最多 {MAX_RULES} 条）。
                             </span>
@@ -912,17 +967,33 @@ export default function RulesPage() {
           spellCheck={false}
         />
         <div className="button-row">
-          <button type="button" className="btn btn-primary" onClick={handleImport}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleImport}
+            disabled={Boolean(importHint)}
+            aria-describedby={importHint ? 'rule-import-hint' : undefined}
+            title={importHint || undefined}
+          >
             导入规则
           </button>
-          <button type="button" className="btn btn-secondary" onClick={handleLoadSample}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleLoadSample}
+            disabled={Boolean(sampleHint)}
+            aria-describedby={sampleHint ? 'rule-sample-hint' : undefined}
+            title={sampleHint || undefined}
+          >
             载入示例规则
           </button>
           <button
             type="button"
             className="btn"
             onClick={() => fileInputRef.current && fileInputRef.current.click()}
-            disabled={fileBusy}
+            disabled={Boolean(fileHint)}
+            aria-describedby={fileHint ? 'rule-file-hint' : undefined}
+            title={fileHint || undefined}
           >
             {fileBusy ? '正在读取文件…' : '选择文件导入'}
           </button>
@@ -936,6 +1007,9 @@ export default function RulesPage() {
             aria-label="选择规则 JSON 文件"
           />
         </div>
+        {importHint ? <p id="rule-import-hint" className="sr-only">{importHint}</p> : null}
+        {sampleHint ? <p id="rule-sample-hint" className="sr-only">{sampleHint}</p> : null}
+        {fileHint ? <p id="rule-file-hint" className="sr-only">{fileHint}</p> : null}
         <p className="import-hint">支持单条规则或「导出全部」生成的 JSON 数组；导入前会逐条校验。</p>
         {message.text && message.type !== 'error' ? (
           <StatusMessage variant={message.type} description={message.text} autoDismiss={message.type !== 'warning'} />
@@ -950,10 +1024,13 @@ export default function RulesPage() {
             type="button"
             className="btn btn-small btn-secondary"
             onClick={handleExportAll}
-            disabled={rules.length === 0}
+            disabled={Boolean(exportHint)}
+            aria-describedby={exportHint ? 'rule-export-hint' : undefined}
+            title={exportHint || undefined}
           >
             导出全部
           </button>
+          {exportHint ? <span id="rule-export-hint" className="sr-only">{exportHint}</span> : null}
         </div>
 
         <div className="disclaimer-banner share-notice" role="note">
@@ -1069,9 +1146,9 @@ export default function RulesPage() {
                     <label className="field-label" htmlFor={`rule-edit-${rule.id}`}>
                       编辑规则 JSON（可修改站点地址与选择器）
                     </label>
-                    {editingId === rule.id && editFixTarget ? (
+                    {editFixHint ? (
                       <p className="health-edit-hint" role="status">
-                        体检建议：请优先检查 JSON 中的「{editFixTarget}」字段，改完保存后可重新体检。
+                        {editFixHint}
                       </p>
                     ) : null}
                     <textarea

@@ -158,7 +158,7 @@ function writeCache(cache) {
 }
 
 /** 从 manifest 的一条规则构建可校验的 Rule；失败时返回中文原因，不抛异常。 */
-function buildRuleFromEntry(entry, url, index) {
+function buildRuleFromEntry(entry, url, index, usedIds = new Set()) {
   const label = `第 ${index + 1} 条规则`
   if (!isPlainObject(entry)) {
     return { error: `${label}不是 JSON 对象，已跳过。` }
@@ -194,9 +194,22 @@ function buildRuleFromEntry(entry, url, index) {
     selectors[groupName] = picked
   }
 
+  // 同一个仓库里重复出现同名同版本规则时，稳定哈希会算出同一个 id；
+  // 追加出现位置保证预览列表的 key 与「已导入」标记不会串到另一条规则。
+  const baseId = buildRepoRuleId(url, name, siteUrl, version)
+  let id = baseId
+  let suffix = 2
+  let reusedId = false
+  while (usedIds.has(id)) {
+    id = `${baseId}_${suffix}`
+    suffix += 1
+    reusedId = true
+  }
+  usedIds.add(id)
+
   const rule = {
     ...defaults,
-    id: buildRepoRuleId(url, name, siteUrl, version),
+    id,
     name,
     siteUrl: urlCheck.url,
     // 延续「知情选择」：仓库规则导入后默认停用，用户确认站点与选择器后自行启用
@@ -211,7 +224,7 @@ function buildRuleFromEntry(entry, url, index) {
   if (!check.ok) {
     return { error: `${label}「${name}」未通过校验：${check.msg} 已跳过。` }
   }
-  return { rule }
+  return { rule, reusedId }
 }
 
 /**
@@ -247,9 +260,14 @@ export function parseManifest(manifest, rawUrl) {
   }
 
   const rules = []
+  const usedIds = new Set()
+  let duplicatedIds = 0
   source.forEach((entry, index) => {
-    const result = buildRuleFromEntry(entry, url, index)
+    const result = buildRuleFromEntry(entry, url, index, usedIds)
     if (result.rule) {
+      if (result.reusedId) {
+        duplicatedIds += 1
+      }
       rules.push(result.rule)
     } else {
       skipped.push(result.error)
@@ -257,6 +275,9 @@ export function parseManifest(manifest, rawUrl) {
     }
   })
 
+  if (duplicatedIds > 0) {
+    warnings.push(`仓库内有 ${duplicatedIds} 条同名同版本规则，已给重复项加上序号区分，导入时请看清名称。`)
+  }
   return {
     url,
     name,

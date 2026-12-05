@@ -82,6 +82,39 @@ function readState() {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {}
 }
 
+/** 提醒正文里单条剧名 / 备注的最长展示字符数；日程备注最长 200 字，直接塞进通知会挤成一团。 */
+const MAX_NOTICE_TITLE = 40
+const MAX_NOTICE_NOTE = 30
+const MAX_NOTICE_LINES = 3
+
+/** 压掉多余空白并按长度截断，截断处保留省略号。 */
+function clipNoticeText(value, max) {
+  const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+/**
+ * 生成当天更新的通知正文（纯函数）：最多三条，其余汇总一行。
+ * 剧名与备注都做长度限制，避免超长日程把系统通知撑爆；全部中文提示。
+ */
+export function buildUpdateNoticeBody(entries) {
+  const list = Array.isArray(entries) ? entries : []
+  if (list.length === 0) {
+    return ''
+  }
+  const lines = list.slice(0, MAX_NOTICE_LINES).map((item) => {
+    const entry = item !== null && typeof item === 'object' && !Array.isArray(item) ? item : {}
+    const title = clipNoticeText(entry.title, MAX_NOTICE_TITLE) || '未命名剧集'
+    const time = entry.allDay || !entry.time ? '时间待定' : clipNoticeText(entry.time, 10)
+    const note = clipNoticeText(entry.note, MAX_NOTICE_NOTE)
+    return `· ${title}（${time}）${note ? ` — ${note}` : ''}`
+  })
+  const extra = list.length > MAX_NOTICE_LINES
+    ? `\n……另有 ${list.length - MAX_NOTICE_LINES} 条，打开「日程」查看。`
+    : ''
+  return `${lines.join('\n')}${extra}`
+}
+
 /**
  * 应用打开时检查并发送当天的更新提醒。
  * 仅在已授权时运行；不请求权限；同一天只提醒一次；无任何网络请求。
@@ -103,11 +136,7 @@ export function notifyOnAppOpen(now = new Date()) {
     return false
   }
 
-  const lines = today.slice(0, 3).map((entry) => {
-    const time = entry.allDay ? '时间待定' : entry.time
-    return `· ${entry.title}（${time}）${entry.note ? ` — ${entry.note}` : ''}`
-  })
-  const body = today.length > 3 ? `${lines.join('\n')}\n……另有 ${today.length - 3} 条，打开「日程」查看。` : lines.join('\n')
+  const body = buildUpdateNoticeBody(today)
 
   try {
     const notification = new window.Notification('剧集更新提醒', {

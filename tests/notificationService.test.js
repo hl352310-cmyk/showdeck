@@ -1,6 +1,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildUpdateNoticeBody,
   isSupported,
   getPermission,
   describePermission,
@@ -218,5 +219,37 @@ describe('当天更新提醒', () => {
     })
     assert.equal(notifyOnAppOpen(FRIDAY), true)
     assert.equal(created.length, 1)
+  })
+})
+
+describe('通知正文体检', () => {
+  it('最多列三条，其余汇总成中文提示', () => {
+    const body = buildUpdateNoticeBody([
+      entry('c1', 1, '20:00', '剧一'),
+      entry('c2', 2, '21:00', '剧二'),
+      entry('c3', 3, '', '剧三'),
+      entry('c4', 4, '22:00', '剧四'),
+      entry('c5', 5, '23:00', '剧五'),
+    ])
+    assert.match(body, /剧一（20:00）/)
+    assert.match(body, /剧三（时间待定）/)
+    assert.doesNotMatch(body, /剧四/)
+    assert.match(body, /另有 2 条，打开「日程」查看/)
+  })
+
+  it('超长剧名与备注被截断，坏条目安全降级', () => {
+    const body = buildUpdateNoticeBody([
+      { title: '长'.repeat(80), time: '20:00', note: '备'.repeat(200) },
+      null,
+      { title: '', time: '', note: '   ' },
+    ])
+    assert.match(body, /…/)
+    assert.equal(body.length < 200, true)
+    assert.match(body, /未命名剧集（时间待定）/)
+  })
+
+  it('空列表不产生正文', () => {
+    assert.equal(buildUpdateNoticeBody([]), '')
+    assert.equal(buildUpdateNoticeBody(null), '')
   })
 })

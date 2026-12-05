@@ -10,9 +10,19 @@ export function formatTime(seconds) {
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${pad(minutes)}:${pad(secs)}`
 }
 
+/**
+ * 季 / 集序号：非有限值（Infinity、坏字符串）一律归零。
+ * 规则字段里偶尔会出现 Infinity 这类脏数据，直接拼进标签会得到「SInfinityE3」，
+ * 卡片与读屏都会念出荒谬的季号。
+ */
+function toEpisodeIndex(value) {
+  const number = Number(value)
+  return Number.isFinite(number) ? Math.max(0, Math.floor(number)) : 0
+}
+
 /** 季 / 集标签，如 S1 E3。 */
 export function formatEpisodeLabel(season, episode) {
-  return `S${Math.max(0, Math.floor(Number(season) || 0))}E${Math.max(0, Math.floor(Number(episode) || 0))}`
+  return `S${toEpisodeIndex(season)}E${toEpisodeIndex(episode)}`
 }
 
 /** 百分比，永远落在 0–100。 */

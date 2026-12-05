@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
-import externalPlayerService, { EXTERNAL_PLAYERS } from '../services/externalPlayerService.js'
+import externalPlayerService, { EXTERNAL_PLAYERS, shouldShowExternalMenu } from '../services/externalPlayerService.js'
 
 /**
  * 播放器「在外部播放器打开」控件：主按钮走系统默认播放器，
@@ -42,6 +42,15 @@ export default function ExternalPlayerControls({
     }
   }, [open, disabled])
 
+  // 控件被禁用时真正复位菜单，恢复可用后不会弹出上一次留下的旧选项。
+  useEffect(() => {
+    if (disabled && open) {
+      setOpen(false)
+    }
+  }, [disabled, open])
+
+  const menuVisible = shouldShowExternalMenu(open, disabled)
+
   function handleOpen(mode) {
     const result = externalPlayerService.openExternally(videoUrl, mode, subtitleUrl)
     onMessage(result.message, result.ok)
@@ -67,8 +76,9 @@ export default function ExternalPlayerControls({
           type="button"
           className="btn btn-small player-external-more"
           aria-label="选择外部播放器"
-          aria-expanded={open}
+          aria-expanded={menuVisible}
           aria-haspopup="true"
+          aria-describedby={disabled && disabledReason ? hintId : undefined}
           disabled={disabled}
           onClick={() => setOpen((value) => !value)}
         >
@@ -76,7 +86,7 @@ export default function ExternalPlayerControls({
         </button>
       </div>
 
-      {open && !disabled ? (
+      {menuVisible ? (
         <div className="player-popover panel player-external-menu" role="group" aria-label="选择外部播放器">
           <div className="player-popover-head">
             <strong>打开方式</strong>

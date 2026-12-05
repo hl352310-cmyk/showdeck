@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { SUBTITLE_DISCLAIMER } from '../services/subtitleService.js'
+import { describeAddDisabled } from '../utils/controlHints.js'
 import { validateMediaUrl } from '../utils/mediaUrl.js'
+import { announceStatus } from '../utils/announcer.js'
 
 /**
  * 播放器字幕控件：一个「字幕」按钮展开轨道列表与手动添加表单。
@@ -22,6 +24,7 @@ export default function SubtitleControls({
   const triggerRef = useRef(null)
   const inputId = useId()
   const inputErrorId = useId()
+  const addHintId = useId()
 
   // 展开时点空白处收起；Esc 收起并把焦点还给触发按钮。
   useEffect(() => {
@@ -55,16 +58,20 @@ export default function SubtitleControls({
     const checked = validateMediaUrl(raw)
     if (!checked.ok) {
       setInputError(checked.message)
+      announceStatus(checked.message)
       return
     }
     const result = onAdd(checked.url) || { ok: false, message: '添加失败，请重试。' }
     if (!result.ok) {
+      // 错误文案由本组件就地显示；读屏由播放器统一播报，避免同一区域连写两次丢前一句。
       setInputError(result.message)
       return
     }
     setInputValue('')
     setInputError('')
   }
+
+  const addHint = describeAddDisabled(inputValue)
 
   return (
     <div className="player-subtitle" ref={rootRef}>
@@ -113,6 +120,9 @@ export default function SubtitleControls({
                 <span className="player-track-meta">不使用字幕</span>
               </button>
             </li>
+            {tracks.length === 0 ? (
+              <li className="player-track-empty">还没有字幕轨道。可在下方粘贴直链添加。</li>
+            ) : null}
             {tracks.map((track) => (
               <li key={track.id}>
                 <button
@@ -151,11 +161,19 @@ export default function SubtitleControls({
                 }
               }}
             />
-            <button type="submit" className="btn btn-small btn-primary" disabled={!inputValue.trim()}>
+            <button
+              type="submit"
+              className="btn btn-small btn-primary"
+              disabled={Boolean(addHint)}
+              aria-describedby={addHint ? addHintId : undefined}
+              title={addHint || undefined}
+            >
               添加
             </button>
           </form>
-          {inputError ? <p className="player-add-error" id={inputErrorId} role="status">{inputError}</p> : null}
+          {addHint ? <p id={addHintId} className="sr-only">{addHint}</p> : null}
+          {/* 校验错误已由全局 live region 播报；这里只作就地显示 + aria-describedby，避免同一句读两遍。 */}
+          {inputError ? <p className="player-add-error" id={inputErrorId}>{inputError}</p> : null}
 
           {manualUrls.length > 0 ? (
             <ul className="player-manage-list" aria-label="已添加的字幕地址">

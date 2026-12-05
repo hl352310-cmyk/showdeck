@@ -5,7 +5,39 @@ import {
   toExportRule,
   toExportJson,
   buildExport,
+  readFileText,
 } from '../src/services/ruleShareService.js'
+
+describe('readFileText', () => {
+  it('正常读取文本文件并保留原文', async () => {
+    const file = { size: 20, text: async () => '{"name":"规则"}' }
+    assert.equal(await readFileText(file), '{"name":"规则"}')
+  })
+
+  it('size 被写成字符串或超大时提前拦截', async () => {
+    let called = false
+    const file = { size: '3000000', text: async () => { called = true; return 'x' } }
+    await assert.rejects(() => readFileText(file), /文件超过 2 MB/)
+    assert.equal(called, false)
+    assert.equal(file.size, '3000000')
+  })
+
+  it('size 缺失或造假时按实际文本长度拦截', async () => {
+    const big = 'x'.repeat(2 * 1024 * 1024 + 1)
+    await assert.rejects(
+      () => readFileText({ text: async () => big }),
+      /文件内容超过 2 MB/,
+    )
+    await assert.rejects(
+      () => readFileText({ size: 1, text: async () => big }),
+      /文件内容超过 2 MB/,
+    )
+  })
+
+  it('没有选择文件时给出中文提示', async () => {
+    await assert.rejects(() => readFileText(null), /没有选择文件/)
+  })
+})
 
 /** 构造一条带内部字段与扩展字段的规则。 */
 function makeRule() {
@@ -71,6 +103,9 @@ describe('sanitizeFileName', () => {
     }
     assert.equal(sanitizeFileName('com10'), 'com10')
     assert.equal(sanitizeFileName('控制台 CON'), '控制台 CON')
+    // Windows 先吃掉点号前的空格，「CON .json」仍是保留设备名。
+    assert.equal(sanitizeFileName('CON .json'), '_CON .json')
+    assert.equal(sanitizeFileName(' lpt1 .txt '), '_lpt1 .txt')
   })
 
   it('空值回退为中文默认名', () => {

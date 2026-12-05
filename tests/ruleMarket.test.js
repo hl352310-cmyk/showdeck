@@ -11,8 +11,91 @@ import {
   parseSkipped,
   filterMarketItems,
   countMarketStates,
+  describeRefreshDisabled,
+  describeConfirmDisabled,
+  describeMarketEmpty,
+  describeMarketSearchHint,
   originText,
+  safeLinkHref,
 } from '../src/utils/ruleMarket.js'
+
+describe('搜索防抖说明', () => {
+  it('区分等待中与可输入状态', () => {
+    assert.match(describeMarketSearchHint(true), /正在等待输入结束/)
+    assert.match(describeMarketSearchHint(false), /自动筛选规则/)
+    assert.match(describeMarketSearchHint(null), /自动筛选规则/)
+  })
+})
+
+describe('describeMarketEmpty', () => {
+  it('按当前筛选给出具体原因与下一步', () => {
+    const installed = describeMarketEmpty('installed', '')
+    assert.match(installed.title, /还没有已安装/)
+    assert.match(installed.description, /默认停用/)
+    const updatable = describeMarketEmpty('updatable', '')
+    assert.match(updatable.title, /没有可更新/)
+    assert.match(updatable.description, /新版本/)
+    const all = describeMarketEmpty('all', '')
+    assert.match(all.title, /没有符合条件/)
+    assert.match(all.description, /不内置规则/)
+  })
+
+  it('有关键词时点名关键词，超长输入截断', () => {
+    const empty = describeMarketEmpty('installed', '  仙剑  ')
+    assert.match(empty.title, /仙剑/)
+    assert.equal(empty.title.length < 60, true)
+    const long = describeMarketEmpty('all', 'x'.repeat(200))
+    assert.equal(long.title.length, 40 + '没有找到与「」匹配的规则'.length)
+    assert.match(long.description, /清空筛选/)
+  })
+})
+
+describe('describeRefreshDisabled', () => {
+  it('有订阅且未在刷新时给出空原因，按钮可点', () => {
+    assert.equal(describeRefreshDisabled(1, false), '')
+    assert.equal(describeRefreshDisabled('3', false), '')
+  })
+
+  it('无订阅或刷新中给出中文原因', () => {
+    assert.match(describeRefreshDisabled(0, false), /还没有订阅仓库/)
+    assert.match(describeRefreshDisabled(0, false), /[\u4e00-\u9fff]/)
+    assert.match(describeRefreshDisabled(2, true), /正在刷新仓库/)
+  })
+
+  it('脏数据按 0 处理，不会让按钮变成可点', () => {
+    assert.match(describeRefreshDisabled(null, false), /还没有订阅仓库/)
+    assert.match(describeRefreshDisabled(undefined, false), /还没有订阅仓库/)
+  })
+})
+
+describe('describeConfirmDisabled', () => {
+  it('勾选后才允许确认，未勾选时给中文原因', () => {
+    assert.equal(describeConfirmDisabled(false, false), '请先勾选上方的确认项。')
+    assert.equal(describeConfirmDisabled(true, false), '')
+  })
+
+  it('写入过程中区分安装与更新文案', () => {
+    assert.match(describeConfirmDisabled(true, true, false), /正在安装/)
+    assert.match(describeConfirmDisabled(true, true, true), /正在更新/)
+  })
+})
+
+describe('safeLinkHref', () => {
+  it('只放行 http(s)，并保留规范化后的地址', () => {
+    assert.equal(safeLinkHref('https://Example.com/rules/index.json'), 'https://example.com/rules/index.json')
+    assert.equal(safeLinkHref(' http://example.com '), 'http://example.com/')
+  })
+
+  it('危险协议与非法地址返回空串，展示层降级为纯文本', () => {
+    assert.equal(safeLinkHref('javascript:alert(1)'), '')
+    assert.equal(safeLinkHref('data:text/html,<script>alert(1)</script>'), '')
+    assert.equal(safeLinkHref('file:///C:/Windows/win.ini'), '')
+    assert.equal(safeLinkHref('about:blank'), '')
+    assert.equal(safeLinkHref('不是地址'), '')
+    assert.equal(safeLinkHref(''), '')
+    assert.equal(safeLinkHref(null), '')
+  })
+})
 
 describe('hostnameOf', () => {
   it('提取小写主机名并去掉端口与路径', () => {
@@ -24,6 +107,13 @@ describe('hostnameOf', () => {
     assert.equal(hostnameOf(''), '站点地址未提供')
     assert.equal(hostnameOf(null), '站点地址未提供')
     assert.equal(hostnameOf('不是地址'), '不是地址')
+  })
+
+  it('超长坏地址截断展示，避免撑破规则卡片', () => {
+    const longText = 'x'.repeat(120)
+    assert.equal(hostnameOf(longText), `${'x'.repeat(60)}…`)
+    assert.equal(hostnameOf(longText).length, 61)
+    assert.equal(hostnameOf('a'.repeat(60)), 'a'.repeat(60))
   })
 })
 
@@ -118,6 +208,14 @@ describe('filterMarketItems', () => {
     assert.deepEqual(filterMarketItems(items, '', 'alice').map((item) => item.id), ['r1', 'r2', 'r3'])
     assert.deepEqual(filterMarketItems(items, '', '示例仓库').map((item) => item.id), ['r1', 'r2', 'r3'])
     assert.deepEqual(filterMarketItems(items, '', '不存在的词'), [])
+  })
+
+  it('搜索词也能命中规则描述，空态说明与输入框保持一致', () => {
+    const described = [
+      ...items,
+      makeItem({ id: 'r4', description: '按季展开的练习规则' }),
+    ]
+    assert.deepEqual(filterMarketItems(described, '', '按季展开').map((item) => item.id), ['r4'])
   })
 
   it('非法输入返回空数组', () => {

@@ -34,6 +34,8 @@ export const DANMAKU_COUNT_MAX = 150
 /** 单个弹幕源最多保留的条目数，避免异常文件把内存撑爆。 */
 export const DANMAKU_ITEM_LIMIT = 3000
 const MAX_DANMAKU_TEXT = 200
+/** 单条弹幕时间上限：超过一天的时间戳不是正常剧集内容，按无效条目跳过。 */
+export const MAX_DANMAKU_SECONDS = 24 * 60 * 60
 const MAX_LOCAL_FILE_BYTES = 2 * 1024 * 1024
 const SAFE_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 
@@ -111,12 +113,21 @@ export function buildDanmakuSourcesKey(dramaId, season, episode) {
   return `danmaku:sources:${dramaId || ''}:${Number(season) || 0}:${Number(episode) || 0}`
 }
 
+/** 解码文件名片段；残缺的百分号编码保留原文，不让整条来源退化成默认名。 */
+function decodeNameSegment(segment) {
+  try {
+    return decodeURIComponent(segment)
+  } catch (error) {
+    return segment
+  }
+}
+
 /** 从弹幕地址里取一个可读的短名字。 */
-function labelFromUrl(url) {
+export function labelFromUrl(url) {
   try {
     const parsed = new URL(url)
     const segments = parsed.pathname.split('/').filter(Boolean)
-    const last = segments.length > 0 ? decodeURIComponent(segments[segments.length - 1]) : ''
+    const last = segments.length > 0 ? decodeNameSegment(segments[segments.length - 1]) : ''
     const label = last && last !== '/' ? last : parsed.hostname
     return label.slice(0, 80)
   } catch (error) {
@@ -223,15 +234,33 @@ export function removeSource(dramaId, season, episode, sourceId) {
   return { ok: true, message: '已删除该弹幕源。', sources: next }
 }
 
-/** 把「逗号 / 中文逗号」分隔的屏蔽词拆成小写数组。 */
+/** 把「逗号 / 中文逗号」分隔的屏蔽词拆成小写数组，并去掉重复词。 */
 export function parseKeywords(raw) {
   if (typeof raw !== 'string') {
     return []
   }
-  return raw
-    .split(/[,，]/)
-    .map((word) => word.trim().toLocaleLowerCase())
-    .filter(Boolean)
+  const seen = new Set()
+  const result = []
+  raw.split(/[,，]/).forEach((piece) => {
+    const word = piece.trim().toLocaleLowerCase()
+    if (!word || seen.has(word)) {
+      return
+    }
+    seen.add(word)
+    result.push(word)
+  })
+  return result
+}
+
+/**
+ * 屏蔽词是否需要提交。
+ * 控件里回车与失焦都会触发提交，而父组件的 props 更新可能慢一拍；
+ * 组件用「上次已提交值」比较本函数，避免同一次编辑连写两次本地记录与重复播报。
+ */
+export function shouldCommitKeywords(next, previous) {
+  const value = typeof next === 'string' ? next.trim() : ''
+  const before = typeof previous === 'string' ? previous.trim() : ''
+  return value !== before
 }
 
 /** 按屏蔽词过滤弹幕，大小写不敏感；无关键词时原样返回。 */
@@ -272,19 +301,35 @@ function normalizeDanmakuItem(raw) {
   }
   const rawColor = typeof raw.color === 'string' ? raw.color.trim() : ''
   const color = SAFE_COLOR.test(rawColor) ? rawColor : ''
-  return { time: Math.round(time * 100) / 100, text, color }
+  // 先取整再检查：1e308 这类超大值乘 100 后会变成 Infinity，
+  // 一旦进入列表就会出现时间无穷的弹幕，排序与定位都失去意义。
+  const rounded = Math.round(time * 100) / 100
+  if (!Number.isFinite(rounded) || rounded > MAX_DANMAKU_SECONDS) {
+    return null
+  }
+  return { time: rounded, text, color }
+}
+
+/** 先按时间排序再限量：超出上限时保留最早出现的弹幕，而不是先到先得的来源顺序。 */
+export function sortAndLimitDanmakuItems(items, limit = DANMAKU_ITEM_LIMIT) {
+  const source = Array.isArray(items) ? items : []
+  return source.slice().sort((left, right) => left.time - right.time).slice(0, limit)
+}
+
+/** 解析成功的中文提示；无效条目数必须如实带出，不能因为格式自动识别而丢掉。 */
+function parsedMessage(count, rejected, nameHint) {
+  const prefix = nameHint ? `已解析 ${nameHint} ` : '已解析 '
+  const extra = rejected > 0 ? `，忽略 ${rejected} 条无效弹幕` : ''
+  return `${prefix}${count} 条弹幕${extra}。`
 }
 
 /** 给解析结果统一排序、限量，并给出中文提示。 */
 function finishParse(items, rejected, nameHint) {
   if (items.length === 0) {
-    return { ok: false, items: [], message: '没有解析出有效弹幕，请检查 time 与 text 字段。' }
+    return { ok: false, items: [], rejected: 0, message: '没有解析出有效弹幕，请检查 time 与 text 字段。' }
   }
-  items.sort((left, right) => left.time - right.time)
-  const limited = items.slice(0, DANMAKU_ITEM_LIMIT)
-  const prefix = nameHint ? `已解析 ${nameHint} ` : '已解析 '
-  const extra = rejected > 0 ? `，忽略 ${rejected} 条无效弹幕` : ''
-  return { ok: true, items: limited, message: `${prefix}${limited.length} 条弹幕${extra}。` }
+  const limited = sortAndLimitDanmakuItems(items)
+  return { ok: true, items: limited, rejected, message: parsedMessage(limited.length, rejected, nameHint) }
 }
 
 /** 解析 JSON 弹幕：[{ time: 秒, text: '内容', color: '#fff' }]。 */
@@ -351,10 +396,24 @@ export function parseDanmakuXml(text) {
       if ((seconds === null || seconds === '') && fields.length > 0) {
         raw.time = fields[0]
       }
-      // B站 p 属性格式：时间,模式,字号,颜色(十进制),…，颜色在第 4 段（下标 3）
-      const decimalColor = Number(fields[3])
-      if (Number.isInteger(decimalColor) && decimalColor >= 0 && fields.length > 3) {
-        raw.color = `#${decimalColor.toString(16).padStart(6, '0').slice(-6)}`
+      // B站 p 属性格式：时间,模式,字号,颜色(十进制),…，颜色在第 4 段（下标 3）。
+      // 空字段 / 负数 / 超范围值都不是合法颜色：早期直接 Number('')===0 会把普通弹幕误标成黑色。
+      const colorField = (fields[3] || '').trim()
+      if (SAFE_COLOR.test(colorField)) {
+        // 部分导出工具直接写十六进制颜色，如 #ff0000 / #f00。
+        raw.color = colorField.toLowerCase()
+      } else {
+        const decimalColor = /^\d+$/.test(colorField) ? Number(colorField) : NaN
+        if (Number.isSafeInteger(decimalColor) && decimalColor >= 0 && decimalColor <= 0xffffff) {
+          raw.color = `#${decimalColor.toString(16).padStart(6, '0')}`
+        }
+      }
+    }
+    // 有些 XML 用独立的 color 属性而不是 p[3]；只在 p[3] 没给出合法颜色时采用。
+    if (!raw.color) {
+      const standaloneColor = (node.getAttribute('color') || '').trim()
+      if (SAFE_COLOR.test(standaloneColor)) {
+        raw.color = standaloneColor.toLowerCase()
       }
     }
     const item = normalizeDanmakuItem(raw)
@@ -376,11 +435,21 @@ export function parseDanmakuText(text, nameHint = '') {
   const looksXml = content.startsWith('<') && !content.startsWith('[') && !content.startsWith('{')
   const primary = looksXml ? parseDanmakuXml(content) : parseDanmakuJson(content)
   if (primary.ok) {
-    return finishParse(primary.items, 0, nameHint)
+    return {
+      ok: true,
+      items: primary.items,
+      rejected: primary.rejected || 0,
+      message: parsedMessage(primary.items.length, primary.rejected || 0, nameHint),
+    }
   }
   const fallback = looksXml ? parseDanmakuJson(content) : parseDanmakuXml(content)
   if (fallback.ok) {
-    return finishParse(fallback.items, 0, nameHint)
+    return {
+      ok: true,
+      items: fallback.items,
+      rejected: fallback.rejected || 0,
+      message: parsedMessage(fallback.items.length, fallback.rejected || 0, nameHint),
+    }
   }
   return primary
 }
@@ -496,9 +565,9 @@ export function fetchSourceItems(url) {
   }
   const pending = fetchRemoteText(url).then((read) => {
     if (!read.ok) {
-      const result = { ok: false, items: [], message: read.message }
-      remoteContentCache.set(url, Promise.resolve(result))
-      return result
+      // 失败不缓存：网络暂时不可用时，用户点重试就能重新拉取同一地址。
+      remoteContentCache.delete(url)
+      return { ok: false, items: [], message: read.message }
     }
     const parsed = parseDanmakuText(read.text)
     const result = parsed.ok
@@ -538,11 +607,10 @@ export async function loadEpisodeDanmaku(dramaId, season, episode) {
       }
     }),
   )
-  const tagged = items.slice(0, DANMAKU_ITEM_LIMIT).map((item, index) => ({
+  const tagged = sortAndLimitDanmakuItems(items).map((item, index) => ({
     ...item,
     id: `${index}::${item.time}::${item.text}`,
   }))
-  tagged.sort((left, right) => left.time - right.time)
   return { sources, items: tagged, statuses }
 }
 
@@ -560,10 +628,12 @@ const danmakuService = {
   addUrlSource,
   removeSource,
   parseKeywords,
+  shouldCommitKeywords,
   filterDanmakuItems,
   parseDanmakuJson,
   parseDanmakuXml,
   parseDanmakuText,
+  sortAndLimitDanmakuItems,
   importLocalFile,
   fetchSourceItems,
   loadEpisodeDanmaku,

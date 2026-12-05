@@ -6,8 +6,11 @@ import {
   DANMAKU_COUNT_MIN,
   DANMAKU_OPACITY_MAX,
   DANMAKU_OPACITY_MIN,
+  shouldCommitKeywords,
 } from '../services/danmakuService.js'
+import { describeAddDisabled, describeImportDisabled } from '../utils/controlHints.js'
 import { validateMediaUrl } from '../utils/mediaUrl.js'
+import { announceStatus } from '../utils/announcer.js'
 
 /**
  * 播放器弹幕控件：一个「弹幕」按钮展开开关、显示设置与弹幕源管理。
@@ -40,9 +43,15 @@ export default function DanmakuControls({
   const rootRef = useRef(null)
   const triggerRef = useRef(null)
   const fileInputRef = useRef(null)
+  // 回车提交后紧跟着失焦时 props 可能还没更新，用本地记录避免重复写同一份屏蔽词。
+  const lastCommittedKeywordsRef = useRef(
+    typeof config.blockedKeywords === 'string' ? config.blockedKeywords : '',
+  )
   const urlId = useId()
   const urlErrorId = useId()
+  const urlAddHintId = useId()
   const fileErrorId = useId()
+  const fileBusyHintId = useId()
   const disclaimerId = useId()
   const opacityId = useId()
   const fontSizeId = useId()
@@ -78,7 +87,9 @@ export default function DanmakuControls({
 
   // 外部重置设置时同步屏蔽词草稿，避免输入框显示旧值。
   useEffect(() => {
-    setKeywordDraft(typeof config.blockedKeywords === 'string' ? config.blockedKeywords : '')
+    const external = typeof config.blockedKeywords === 'string' ? config.blockedKeywords : ''
+    setKeywordDraft(external)
+    lastCommittedKeywordsRef.current = external
   }, [config.blockedKeywords])
 
   function close() {
@@ -94,10 +105,12 @@ export default function DanmakuControls({
     const checked = validateMediaUrl(raw)
     if (!checked.ok) {
       setInputError(checked.message)
+      announceStatus(checked.message)
       return
     }
     const result = onAddUrl(checked.url) || { ok: false, message: '添加失败，请重试。' }
     if (!result.ok) {
+      // 结果文案就地展示；读屏统一由播放器播报，避免连写两次只听到后一句。
       setInputError(result.message)
       return
     }
@@ -119,6 +132,7 @@ export default function DanmakuControls({
       if (!result || !result.ok) {
         setFileError((result && result.message) || '导入失败，请重试。')
       }
+      // 成功 / 失败的读屏都由播放器统一处理，这里只管就地反馈。
     } catch (error) {
       setFileError('导入失败，请重试。')
     } finally {
@@ -128,9 +142,12 @@ export default function DanmakuControls({
 
   function commitKeywords() {
     const next = keywordDraft.trim()
-    if (next !== (config.blockedKeywords || '')) {
-      onSettingsChange({ blockedKeywords: next })
+    // 播放器会带上具体屏蔽词播报，这里不再重复写入同一个 live region。
+    if (!shouldCommitKeywords(next, lastCommittedKeywordsRef.current)) {
+      return
     }
+    lastCommittedKeywordsRef.current = next
+    onSettingsChange({ blockedKeywords: next })
   }
 
   const enabled = Boolean(config.enabled)
@@ -138,6 +155,11 @@ export default function DanmakuControls({
   const currentOpacity = typeof config.opacity === 'number' ? config.opacity : 0.85
   const currentFontSize = typeof config.fontSize === 'number' ? config.fontSize : 20
   const currentMaxCount = typeof config.maxCount === 'number' ? config.maxCount : 60
+  const importHint = describeImportDisabled(fileBusy)
+  const importDescribedBy = [fileError ? fileErrorId : '', importHint ? fileBusyHintId : '']
+    .filter(Boolean)
+    .join(' ')
+  const addHint = describeAddDisabled(inputValue)
 
   return (
     <div className="player-danmaku" ref={rootRef}>
@@ -278,11 +300,19 @@ export default function DanmakuControls({
                 }
               }}
             />
-            <button type="submit" className="btn btn-small btn-primary" disabled={!inputValue.trim()}>
+            <button
+              type="submit"
+              className="btn btn-small btn-primary"
+              disabled={Boolean(addHint)}
+              aria-describedby={addHint ? urlAddHintId : undefined}
+              title={addHint || undefined}
+            >
               添加
             </button>
           </form>
-          {inputError ? <p className="player-add-error" id={urlErrorId} role="status">{inputError}</p> : null}
+          {addHint ? <p id={urlAddHintId} className="sr-only">{addHint}</p> : null}
+          {/* 校验错误由全局 live region 播报，这里只就地显示并通过 aria-describedby 关联输入框。 */}
+          {inputError ? <p className="player-add-error" id={urlErrorId}>{inputError}</p> : null}
 
           <div className="player-danmaku-file-row">
             <input
@@ -298,7 +328,8 @@ export default function DanmakuControls({
               type="button"
               className="btn btn-small"
               aria-label="导入本地弹幕文件"
-              aria-describedby={fileError ? fileErrorId : undefined}
+              aria-describedby={importDescribedBy || undefined}
+              title={importHint || undefined}
               disabled={fileBusy}
               onClick={() => {
                 if (fileInputRef.current) {
@@ -310,7 +341,9 @@ export default function DanmakuControls({
             </button>
             <span className="player-extra-hint">.xml / .json，仅在本机读取</span>
           </div>
-          {fileError ? <p id={fileErrorId} className="player-add-error" role="status">{fileError}</p> : null}
+          {importHint ? <p id={fileBusyHintId} className="sr-only">{importHint}</p> : null}
+          {/* 导入结果由播放器单点播报，避免与 assertive 错误区竞争读屏。 */}
+          {fileError ? <p id={fileErrorId} className="player-add-error">{fileError}</p> : null}
 
           {sources.length > 0 ? (
             <ul className="player-manage-list" aria-label="已添加的弹幕源">

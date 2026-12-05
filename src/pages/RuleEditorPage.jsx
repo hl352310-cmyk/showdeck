@@ -12,6 +12,8 @@ import {
 } from '../models/schemas.js'
 import ruleService from '../services/ruleService.js'
 import ruleShareService from '../services/ruleShareService.js'
+import { describeEditorClearDisabled } from '../utils/controlHints.js'
+import { describePreviewTestDisabled, describeSampleLoad, isEditorFormDirty } from '../utils/editorDraft.js'
 import { validateMediaUrl } from '../utils/mediaUrl.js'
 import { runPreview, validateSelectorExpression } from '../utils/selectorPreview.js'
 
@@ -335,6 +337,8 @@ export default function RuleEditorPage() {
   const [formError, setFormError] = useState('')
   const [notice, setNotice] = useState({ type: 'info', text: '' })
   const [manualCopyText, setManualCopyText] = useState('')
+  // 表单有内容时「载入示例」需二次确认，避免误点把用户填的一半覆盖掉。
+  const [confirmSample, setConfirmSample] = useState(false)
   const manualCopyRef = useRef(null)
 
   /**
@@ -344,6 +348,7 @@ export default function RuleEditorPage() {
   function invalidatePreview() {
     setPreviewResult(null)
     setPreviewError('')
+    setConfirmSample(false)
     setNotice((previous) => (previous.type === 'success' || previous.type === 'warning'
       ? { type: 'info', text: '' }
       : previous))
@@ -497,13 +502,21 @@ export default function RuleEditorPage() {
     }
   }
 
-  /** 载入占位示例，作为填写参考；不会导入、不联网、不改动本地规则。 */
+  /** 载入占位示例，作为填写参考；表单已有内容时须再点一次确认。 */
   function handleLoadSample() {
+    const dirty = isEditorFormDirty(form, createEmptyForm())
+    const hint = describeSampleLoad(dirty, confirmSample)
+    if (hint && !confirmSample) {
+      setConfirmSample(true)
+      setNotice({ type: 'warning', text: hint })
+      return
+    }
     setForm(formFromSample())
     setPreviewResult(null)
     setPreviewError('')
     setFormError('')
     setManualCopyText('')
+    setConfirmSample(false)
     setNotice({ type: 'info', text: '已载入占位示例，可以照着修改；它只使用 example.com，不是真实站点规则。' })
   }
 
@@ -562,6 +575,10 @@ export default function RuleEditorPage() {
 
   const columns = PREVIEW_COLUMNS[activeGroup] || []
   const activeTab = PREVIEW_TABS.find((tab) => tab.key === activeGroup) || PREVIEW_TABS[0]
+  const htmlReady = htmlText.trim().length > 0
+  const previewTestHint = describePreviewTestDisabled(htmlReady)
+  const clearHtmlHint = describeEditorClearDisabled(htmlText)
+  const sampleHint = describeSampleLoad(isEditorFormDirty(form, createEmptyForm()), confirmSample)
 
   return (
     <div className="page rule-editor-page">
@@ -728,17 +745,33 @@ export default function RuleEditorPage() {
           spellCheck={false}
           rows={8}
         />
-        <p className="editor-field-tip">
-          怎么拿 HTML：在浏览器打开你有权限访问的页面 → 右键「查看网页源代码」→ 全选复制；或按 F12 在元素面板里复制外层 HTML。
+        <p className="editor-field-tip" id="editor-html-hint">
+          怎么拿 HTML：在浏览器打开你有权限访问的页面 → 右键「查看网页源代码」→ 全选复制；或按 F12 在元素面板里复制外层 HTML。粘贴后才能点「测试解析」。
         </p>
 
         <div className="button-row">
-          <button type="button" className="btn btn-primary" onClick={handleTest}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleTest}
+            disabled={!htmlReady}
+            aria-describedby={previewTestHint ? 'editor-preview-test-hint editor-html-hint' : 'editor-html-hint'}
+            title={previewTestHint || undefined}
+          >
             测试解析
           </button>
-          <button type="button" className="btn" onClick={handleClearHtml}>
+          {previewTestHint ? <span id="editor-preview-test-hint" className="sr-only">{previewTestHint}</span> : null}
+          <button
+            type="button"
+            className="btn"
+            onClick={handleClearHtml}
+            disabled={Boolean(clearHtmlHint)}
+            aria-describedby={clearHtmlHint ? 'editor-clear-html-hint' : undefined}
+            title={clearHtmlHint || undefined}
+          >
             清空 HTML
           </button>
+          {clearHtmlHint ? <span id="editor-clear-html-hint" className="sr-only">{clearHtmlHint}</span> : null}
         </div>
 
         <div
@@ -809,11 +842,18 @@ export default function RuleEditorPage() {
           <button type="button" className="btn" onClick={handleCopyRepo}>
             复制到仓库格式
           </button>
-          <button type="button" className="btn" onClick={handleLoadSample}>
-            载入示例
+          <button
+            type="button"
+            className="btn"
+            onClick={handleLoadSample}
+            aria-describedby={sampleHint ? 'editor-sample-hint' : undefined}
+            title={sampleHint || undefined}
+          >
+            {confirmSample ? '确认覆盖并载入示例' : '载入示例'}
           </button>
           <Link className="btn" to="/rules">返回规则页</Link>
         </div>
+        {sampleHint ? <p id="editor-sample-hint" className="sr-only">{sampleHint}</p> : null}
 
         <p className="editor-field-tip">
           保存会写入本机的规则列表，默认停用；导出与复制只处理你填的解析配置，不含任何内容数据。

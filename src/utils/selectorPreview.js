@@ -18,6 +18,15 @@ const URL_ATTRIBUTES = new Set(['href', 'src', 'url', 'poster'])
 const DEFAULT_BASE_URL = 'https://example.com/'
 const TEXT_NODE = 3
 const MAX_HTML_LENGTH = 2 * 1024 * 1024
+/** 预览表格最多渲染的行数；粘贴整页源码时避免一次插入几千行卡住页面。 */
+export const MAX_PREVIEW_ROWS = 200
+
+/** 截断后的中文说明，接在原有跳过说明之后。 */
+function limitNotice(total) {
+  return total > MAX_PREVIEW_ROWS
+    ? `结果较多，表格只展示前 ${MAX_PREVIEW_ROWS} 条（共 ${total} 条），请粘贴更小的 HTML 片段。`
+    : ''
+}
 
 /** 与后端一致：把「CSS选择器@属性」拆成 { css, attr }；attr='text' 表示取文字。 */
 export function splitExpression(expression) {
@@ -177,10 +186,28 @@ export function extractSearch(html, selectors, baseUrl = '') {
 
   const rows = []
   const seen = new Set()
+  let skippedDuplicates = 0
+  let skippedIncomplete = 0
+  // 把被跳过的条目数说清楚，否则用户看到 3 个列表项只出 1 行会以为选择器坏了。
+  const skippedNotice = () => {
+    const parts = []
+    if (skippedIncomplete > 0) {
+      parts.push(`已跳过 ${skippedIncomplete} 条缺少剧名或详情链接的结果。`)
+    }
+    if (skippedDuplicates > 0) {
+      parts.push(`已跳过 ${skippedDuplicates} 条重复链接的结果。`)
+    }
+    return parts.join('')
+  }
   items.forEach((item, index) => {
     const title = readValue(root, item, group.title, baseUrl, false, '剧名')
     const link = readValue(root, item, group.link, baseUrl, false, '详情链接')
-    if (!title || !link || seen.has(link)) {
+    if (!title || !link) {
+      skippedIncomplete += 1
+      return
+    }
+    if (seen.has(link)) {
+      skippedDuplicates += 1
       return
     }
     seen.add(link)
@@ -198,10 +225,13 @@ export function extractSearch(html, selectors, baseUrl = '') {
   if (rows.length === 0) {
     return {
       rows,
-      notice: `找到了 ${items.length} 个列表项，但「剧名」或「详情链接」没取到值。检查这两个字段是不是写在列表项里面。`,
+      notice: `找到了 ${items.length} 个列表项，但「剧名」或「详情链接」没取到值。检查这两个字段是不是写在列表项里面。${skippedNotice()}`,
     }
   }
-  return { rows, notice: '' }
+  return {
+    rows: rows.slice(0, MAX_PREVIEW_ROWS),
+    notice: `${skippedNotice()}${limitNotice(rows.length)}`,
+  }
 }
 
 /** 测试详情选择器：按 季 → 集 展开，兼容没有季标签的单季页面。 */
@@ -210,6 +240,8 @@ export function extractDetail(html, selectors, baseUrl = '') {
   const group = selectors && typeof selectors === 'object' ? selectors : {}
   const seasonNodes = findNodes(root, null, group.seasons, '季列表')
   const rows = []
+  const seenLinks = new Set()
+  let skippedDuplicates = 0
 
   function appendEpisodes(scope, seasonTitle, offset) {
     const episodeNodes = findNodes(root, scope, group.episodes, '分集列表')
@@ -219,6 +251,14 @@ export function extractDetail(html, selectors, baseUrl = '') {
         readValue(root, episodeNode, 'text', baseUrl, false, '分集标题') ||
         `第 ${index + 1} 集`
       const link = readValue(root, episodeNode, group.episodeLink, baseUrl, false, '分集链接')
+      // 站点常在多个季节点里重复挂同一集；没有链接的条目仍保留，避免误删可播放内容。
+      if (link && seenLinks.has(link)) {
+        skippedDuplicates += 1
+        return
+      }
+      if (link) {
+        seenLinks.add(link)
+      }
       rows.push({
         season: seasonTitle || '第 1 季',
         episode: offset + index + 1,
@@ -244,7 +284,15 @@ export function extractDetail(html, selectors, baseUrl = '') {
       notice: '没有解析到任何分集，请检查「分集列表」的选择器是否指向每一集所在的那一块。',
     }
   }
-  return { rows, notice: '' }
+  // 没有分集链接的条目仍保留在表格里，但要说明它无法进入播放页，
+  // 否则用户看到一整列「—」会以为预览坏了。
+  const missingLinks = rows.filter((row) => !row.episodeLink).length
+  const linkNotice = missingLinks > 0 ? `其中 ${missingLinks} 集没有分集链接，无法进入播放页。` : ''
+  const duplicateNotice = skippedDuplicates > 0 ? `已跳过 ${skippedDuplicates} 条重复分集链接。` : ''
+  return {
+    rows: rows.slice(0, MAX_PREVIEW_ROWS),
+    notice: `${linkNotice}${duplicateNotice}${limitNotice(rows.length)}`,
+  }
 }
 
 /** 测试播放选择器：取视频直链（相对地址会按站点首页补全）。 */

@@ -43,6 +43,8 @@ function isPrivateIpv4(address) {
   if (a === 192 && b === 168) return true
   if (a === 100 && b >= 64 && b <= 127) return true // 含阿里云 100.100.100.200
   if (a === 198 && (b === 18 || b === 19)) return true
+  // 192.0.0.0/24 是 IETF 协议分配段（含 RFC 5737 的 192.0.2.0/24），
+  // 抓取层 server/fetcher.js 已整体拦截，这里必须保持同一口径。
   if (a === 192 && b === 0) return true
   // RFC 5737 文档示例段：与服务端 server/fetcher.js 保持同一口径。
   // 这类地址不是真实公网目标，放行只会得到无效播放 / 字幕链接。
@@ -74,6 +76,35 @@ function isPrivateIpv6(address) {
       return isPrivateIpv4(octets.join('.'))
     }
     // 不是可识别的 IPv4 映射形式时一律拒绝，不给未知写法留缝隙。
+    return true
+  }
+  // NAT64 良知前缀 64:ff9b::/96（含本地实验前缀 64:ff9b:1::/48）把 IPv4 嵌在末尾 32 位。
+  // 只按 IPv6 前缀判断会让 ::ffff 之外的内网 IPv4 绕过校验，必须取出末尾两组还原成 IPv4。
+  if (value.startsWith('64:ff9b:')) {
+    const groups = value.split(':').filter(Boolean)
+    const tail = groups.slice(-2)
+    if (tail.length === 2 && tail.every((group) => /^[0-9a-f]{1,4}$/.test(group))) {
+      const octets = tail.flatMap((group) => {
+        const number = parseInt(group, 16)
+        return [(number >> 8) & 255, number & 255]
+      })
+      return isPrivateIpv4(octets.join('.'))
+    }
+    // 不是可识别的 NAT64 映射写法一律拒绝，不给未知格式留缝隙。
+    return true
+  }
+  // 已废弃但仍被部分系统接受的 IPv4 兼容写法：::192.168.1.1 → ::c0a8:101。
+  // 只按 :: 前缀放行会让内网地址绕过校验，必须还原末尾两组再判断。
+  if (value.startsWith('::')) {
+    const groups = value.slice(2).split(':').filter(Boolean)
+    if (groups.length === 2 && groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) {
+      const octets = groups.flatMap((group) => {
+        const number = parseInt(group, 16)
+        return [(number >> 8) & 255, number & 255]
+      })
+      return isPrivateIpv4(octets.join('.'))
+    }
+    // 其它无法识别的 :: 短写法一律拒绝，不给未知格式留缝隙。
     return true
   }
   if (/^f[cd][0-9a-f]*:/.test(value)) return true // fc00::/7

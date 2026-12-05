@@ -8,6 +8,7 @@ import {
   extractDetail,
   extractPlay,
   runPreview,
+  MAX_PREVIEW_ROWS,
 } from '../src/utils/selectorPreview.js'
 
 const originalWindow = globalThis.window
@@ -151,7 +152,7 @@ describe('选择器预览的详情与播放分支', () => {
     const result = extractSearch('<html/>', {
       list: '.item', title: 'h3@text', link: 'a@href', cover: 'img@src', year: 'small@text',
     }, 'https://site.example/dir/page.html')
-    assert.equal(result.notice, '')
+    assert.match(result.notice, /已跳过 1 条重复链接的结果/)
     assert.deepEqual(result.rows.map((row) => row.title), ['老友记', '另一部剧'])
     assert.equal(result.rows[0].link, 'https://site.example/detail/1')
     assert.equal(result.rows[0].cover, '')
@@ -190,10 +191,39 @@ describe('选择器预览的详情与播放分支', () => {
     assert.deepEqual(result.rows, [{
       season: '第 1 季', episode: 1, episodeTitle: '第一集', episodeLink: '',
     }])
-    assert.equal(result.notice, '')
+    assert.match(result.notice, /1 集没有分集链接/)
     const empty = extractDetail('<html/>', { episodes: '.missing' })
     assert.deepEqual(empty.rows, [])
     assert.match(empty.notice, /分集/)
+  })
+
+  it('部分分集缺链接时保留条目并说明数量', () => {
+    const body = element('body', {}, [
+      element('li', { class: 'ep' }, [element('a', { href: '/e/1' }, [], '第一集')]),
+      element('li', { class: 'ep' }, [], '第二集'),
+      element('li', { class: 'ep' }, [], '第三集'),
+    ])
+    installTree(body)
+    const result = extractDetail('<html/>', {
+      episodes: '.ep', episodeTitle: 'a@text', episodeLink: 'a@href',
+    }, 'https://site.example/')
+    assert.equal(result.rows.length, 3)
+    assert.match(result.notice, /2 集没有分集链接/)
+  })
+
+  it('分集链接重复时只展示一次并说明跳过数量', () => {
+    const body = element('body', {}, [
+      element('li', { class: 'ep' }, [element('a', { href: '/e/1' }, [], '第一集')]),
+      element('li', { class: 'ep' }, [element('a', { href: '/e/1' }, [], '重复的第一集')]),
+      element('li', { class: 'ep' }, [element('a', { href: '/e/2' }, [], '第二集')]),
+    ])
+    installTree(body)
+    const result = extractDetail('<html/>', {
+      episodes: '.ep', episodeTitle: 'a@text', episodeLink: 'a@href',
+    }, 'https://site.example/')
+    assert.equal(result.rows.length, 2)
+    assert.deepEqual(result.rows.map((row) => row.episodeTitle), ['第一集', '第二集'])
+    assert.match(result.notice, /已跳过 1 条重复分集链接/)
   })
 
   it('播放地址支持相对地址与 data:video，其他协议给中文提示', () => {
@@ -221,6 +251,59 @@ describe('搜索预览的边界', () => {
     })
     assert.deepEqual(result.rows, [])
     assert.match(result.notice, /剧名|详情链接/)
+  })
+
+  it('缺少剧名与重复链接分别给出中文跳过说明', () => {
+    const body = element('body', {}, [
+      element('div', { class: 'item' }, [element('a', { href: '/detail/1' }, [], '详情')]),
+      element('div', { class: 'item' }, [
+        element('h3', {}, [], '老友记'),
+        element('a', { href: '/detail/1' }, [], '详情'),
+      ]),
+      element('div', { class: 'item' }, [
+        element('h3', {}, [], '老友记 另一个入口'),
+        element('a', { href: '/detail/1' }, [], '详情'),
+      ]),
+      element('div', { class: 'item' }, [
+        element('h3', {}, [], '另一部剧'),
+        element('a', { href: '/detail/2' }, [], '详情'),
+      ]),
+    ])
+    installTree(body)
+    const result = extractSearch('<html/>', {
+      list: '.item', title: 'h3@text', link: 'a@href',
+    }, 'https://site.example/')
+    assert.deepEqual(result.rows.map((row) => row.title), ['老友记', '另一部剧'])
+    assert.match(result.notice, /已跳过 1 条缺少剧名或详情链接的结果/)
+    assert.match(result.notice, /已跳过 1 条重复链接的结果/)
+  })
+
+  it('搜索结果超过 200 条时只渲染前 200 条并给中文说明', () => {
+    const count = MAX_PREVIEW_ROWS + 5
+    const children = Array.from({ length: count }, (_, index) => element('div', { class: 'item' }, [
+      element('h3', {}, [], `剧名${index}`),
+      element('a', { href: `/detail/${index}` }, [], '详情'),
+    ]))
+    installTree(element('body', {}, children))
+    const result = extractSearch('<html/>', {
+      list: '.item', title: 'h3@text', link: 'a@href',
+    }, 'https://site.example/')
+    assert.equal(result.rows.length, MAX_PREVIEW_ROWS)
+    assert.match(result.notice, /只展示前 200 条/)
+    assert.match(result.notice, /共 205 条/)
+  })
+
+  it('详情分集超过 200 条时只渲染前 200 条并给中文说明', () => {
+    const count = MAX_PREVIEW_ROWS + 5
+    const children = Array.from({ length: count }, (_, index) => element('li', { class: 'ep' }, [
+      element('a', { href: `/e/${index}` }, [], `第${index + 1}集`),
+    ]))
+    installTree(element('body', {}, children))
+    const result = extractDetail('<html/>', {
+      episodes: '.ep', episodeTitle: 'a@text', episodeLink: 'a@href',
+    }, 'https://site.example/')
+    assert.equal(result.rows.length, MAX_PREVIEW_ROWS)
+    assert.match(result.notice, /只展示前 200 条/)
   })
 
   it('选择器运行时报错时统一转成中文预览错误', () => {

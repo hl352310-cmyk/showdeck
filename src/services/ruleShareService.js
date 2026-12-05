@@ -25,7 +25,8 @@ export function sanitizeFileName(name) {
   if (!cleaned) {
     return '未命名规则'
   }
-  const baseName = cleaned.split('.')[0]
+  // Windows 会先去掉点号前的空格再匹配设备名，「CON .json」同样会落到 CON 设备。
+  const baseName = cleaned.split('.')[0].trim()
   return RESERVED_NAME.test(baseName) ? `_${cleaned}` : cleaned
 }
 
@@ -160,27 +161,41 @@ export async function copyText(text) {
   throw new Error('复制失败，请在下方文本框中手动选中并复制。')
 }
 
-/** 读取用户选择的 .json 文件文本（限制 2 MB，避免误选大文件卡住界面）。 */
+/** 文件大小上限：2 MB，避免误选大文件卡住界面。 */
+const MAX_FILE_BYTES = 2 * 1024 * 1024
+
+/**
+ * 读取用户选择的 .json 文件文本。
+ * size 只是浏览器的提示值，可能被改写成字符串或缺失；读完再按实际文本长度拦一道，
+ * 保证任何路径（file.text / FileReader）都不会把超大内容交给 JSON.parse 卡住界面。
+ */
 export async function readFileText(file) {
   if (!file) {
     throw new Error('没有选择文件，请重新选择。')
   }
-  if (typeof file.size === 'number' && file.size > 2 * 1024 * 1024) {
+  const declaredSize = Number(file.size)
+  if (Number.isFinite(declaredSize) && declaredSize > MAX_FILE_BYTES) {
     throw new Error('文件超过 2 MB，请选择规则 JSON 文件。')
   }
+  let text = ''
   if (typeof file.text === 'function') {
-    return await file.text()
+    text = await file.text()
+  } else {
+    text = await new Promise((resolve, reject) => {
+      try {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || ''))
+        reader.onerror = () => reject(new Error('文件读取失败，请重试。'))
+        reader.readAsText(file, 'utf-8')
+      } catch (error) {
+        reject(new Error('文件读取失败，请重试。'))
+      }
+    })
   }
-  return await new Promise((resolve, reject) => {
-    try {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result || ''))
-      reader.onerror = () => reject(new Error('文件读取失败，请重试。'))
-      reader.readAsText(file, 'utf-8')
-    } catch (error) {
-      reject(new Error('文件读取失败，请重试。'))
-    }
-  })
+  if (typeof text === 'string' && text.length > MAX_FILE_BYTES) {
+    throw new Error('文件内容超过 2 MB，请选择较小的规则 JSON 文件。')
+  }
+  return text
 }
 
 const ruleShareService = {

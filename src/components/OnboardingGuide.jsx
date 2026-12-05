@@ -23,6 +23,7 @@ import { enableTemplate } from '../services/builtinTemplateService.js'
 import ruleService from '../services/ruleService.js'
 import settingsService from '../services/settingsService.js'
 import { announceError } from '../utils/announcer.js'
+import { describeOnboardingSubmitDisabled } from '../utils/controlHints.js'
 import TemplatePreview from './TemplatePreview.jsx'
 
 /** 三步图的线性图标：纯 SVG，不引用任何图片或站点标识。 */
@@ -239,6 +240,8 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
     onDone()
   }
 
+  const submitHint = describeOnboardingSubmitDisabled(submitting)
+
   return (
     <div className="onboarding-overlay">
       <div
@@ -258,6 +261,7 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
         <div className="disclaimer-banner" role="note">
           {BUILTIN_RULES_DISCLAIMER_TEXT}
         </div>
+        <span id="onboarding-submitting-hint" className="sr-only">{submitHint}</span>
 
         <ol className="onboarding-steps" aria-label={ONBOARDING_STEPS_LABEL}>
           {ONBOARDING_STEPS.map((step, index) => (
@@ -353,6 +357,8 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
                 type="button"
                 className="btn btn-small"
                 disabled={submitting}
+                aria-describedby={submitHint ? 'onboarding-submitting-hint' : undefined}
+                title={submitHint || undefined}
                 onClick={() => finishAndNavigate('/rules/editor')}
               >
                 {ONBOARDING_CTA_EDITOR}
@@ -389,6 +395,8 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
             type="button"
             className="btn btn-small btn-secondary"
             disabled={submitting}
+                aria-describedby={submitHint ? 'onboarding-submitting-hint' : undefined}
+                title={submitHint || undefined}
             onClick={() => finishAndNavigate('/rules', { focusRuleJson: true })}
           >
             {ONBOARDING_CTA_EXISTING} →
@@ -397,6 +405,8 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
             type="button"
             className="btn btn-small btn-ghost"
             disabled={submitting}
+                aria-describedby={submitHint ? 'onboarding-submitting-hint' : undefined}
+                title={submitHint || undefined}
             aria-expanded={showBeginner}
             onClick={() => setShowBeginner(true)}
           >
@@ -418,6 +428,8 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
                 className="btn btn-secondary"
                 onClick={onDone}
                 disabled={submitting}
+                aria-describedby={submitHint ? 'onboarding-submitting-hint' : undefined}
+                title={submitHint || undefined}
               >
                 直接进入应用
               </button>
@@ -427,6 +439,8 @@ export default function OnboardingGuide({ templates = [], templateError = '', on
                 className="btn btn-primary"
                 onClick={handleEnter}
                 disabled={submitting}
+                aria-describedby={submitHint ? 'onboarding-submitting-hint' : undefined}
+                title={submitHint || undefined}
               >
                 进入应用 →
               </button>

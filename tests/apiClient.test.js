@@ -130,4 +130,14 @@ describe('apiClient 响应解包', () => {
       }
     }
   })
+
+  it('参数序列化失败时给中文提示，且不会发出请求', async () => {
+    let called = false
+    stubFetch(async () => { called = true; return fakeResponse({ code: 0, data: null, message: 'ok' }) })
+    const circular = {}
+    circular.self = circular
+    await assert.rejects(get('/api/x', { rule: circular }), /请求参数格式不正确/)
+    await assert.rejects(post('/api/x', { size: 1n }), /请求参数格式不正确/)
+    assert.equal(called, false)
+  })
 })

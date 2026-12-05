@@ -1,6 +1,25 @@
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildTargetUrl, openExternally, EXTERNAL_PLAYERS } from '../src/services/externalPlayerService.js'
+import {
+  buildTargetUrl,
+  openExternally,
+  shouldShowExternalMenu,
+  EXTERNAL_PLAYERS,
+} from '../src/services/externalPlayerService.js'
+
+describe('shouldShowExternalMenu', () => {
+  it('只在展开且未禁用时显示菜单', () => {
+    assert.equal(shouldShowExternalMenu(true, false), true)
+    assert.equal(shouldShowExternalMenu(true, true), false)
+    assert.equal(shouldShowExternalMenu(false, false), false)
+    assert.equal(shouldShowExternalMenu(false, true), false)
+  })
+
+  it('缺失状态按收起处理，不弹出旧菜单', () => {
+    assert.equal(shouldShowExternalMenu(null, undefined), false)
+    assert.equal(shouldShowExternalMenu(undefined, false), false)
+  })
+})
 
 const originalWindow = globalThis.window
 const CHINESE = /[\u4e00-\u9fff]/

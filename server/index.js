@@ -403,6 +403,18 @@ app.use((error, req, res, next) => {
 })
 
 /**
+ * 判断是否属于应回落到 index.html 的 SPA 路由。
+ * 缺失的 /assets/ 资源不能再返回 HTML：那会让浏览器把它们当脚本解析，
+ * 看到的是含糊的 MIME 报错而不是清晰的 404，也不利于定位打包问题。
+ */
+export function shouldServeSpaIndex(pathname) {
+  if (typeof pathname !== 'string' || pathname === '' || pathname.startsWith('/api')) {
+    return false
+  }
+  return !pathname.startsWith('/assets/')
+}
+
+/**
  * 启动后端。dev 模式只提供 API；打包模式（传入 staticDir）时同时托管前端静态文件，
  * 让 Electron 窗口可以用同一个 origin 访问页面和 /api，无需 Vite 代理。
  */
@@ -411,9 +423,10 @@ export function startServer({ staticDir = '', port = PORT } = {}) {
     const resolved = path.resolve(staticDir)
     app.use(express.static(resolved))
     // SPA 路由兜底：非 /api 且找不到静态文件时返回 index.html。
-    app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api/')) {
-        return next()
+    app.get('*', (req, res) => {
+      if (!shouldServeSpaIndex(req.path)) {
+        res.status(404).json({ code: 404, data: null, message: '请求的资源不存在，请检查地址后重试。' })
+        return
       }
       res.sendFile(path.join(resolved, 'index.html'))
     })

@@ -37,6 +37,11 @@ function normalizeError(error) {
   return error
 }
 
+/** 序列化请求参数失败（循环引用、BigInt 等）时统一给中文提示。 */
+function serializationError() {
+  return new Error('请求参数格式不正确，请检查后重试。')
+}
+
 /** 只接受非空的中文 / 字符串消息，避免 [object Object] 或数字漏进界面。 */
 function toMessage(value, fallback) {
   if (typeof value === 'string' && value.trim()) {
@@ -76,7 +81,12 @@ async function readResponse(response) {
  * options.headers 用于可选联网特性传自带 Token（只经请求头，不进 URL、不写日志）。
  */
 export async function get(path, params = {}, options = {}) {
-  const query = toSearchParams(params).toString()
+  let query
+  try {
+    query = toSearchParams(params).toString()
+  } catch (error) {
+    throw serializationError()
+  }
   const url = query ? `${path}${path.includes('?') ? '&' : '?'}${query}` : path
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
@@ -105,6 +115,17 @@ export async function get(path, params = {}, options = {}) {
  * 规则仓库拉取走此通道：仓库地址放在请求体里，不进日志、不进查询串。
  */
 export async function post(path, payload = {}, options = {}) {
+  // 先序列化再建计时器：序列化失败时不会有悬空的 15 秒定时器拖住进程。
+  let body
+  try {
+    body = JSON.stringify(payload === undefined ? {} : payload)
+  } catch (error) {
+    throw serializationError()
+  }
+  if (body === undefined) {
+    throw serializationError()
+  }
+
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS)
   const extra = options && typeof options === 'object' ? options : {}
@@ -122,7 +143,7 @@ export async function post(path, payload = {}, options = {}) {
         'Content-Type': 'application/json;charset=utf-8',
         ...extraHeaders,
       },
-      body: JSON.stringify(payload === undefined ? {} : payload),
+      body,
     })
     return await readResponse(response)
   } catch (error) {

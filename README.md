@@ -67,7 +67,7 @@ v0.1.0 已经是完整可用的本地追剧工具：
 - **规则生态**：规则导入/编辑/启停/导出、可视化编辑器与 HTML 即时测试、3 条只读内置模板、规则仓库订阅与「规则仓库」市场页（搜索/筛选/安装/更新）。
 - **搜索播放**：按规则搜索与消歧、剧→季→集详情、原生播放器直链播放、多来源切换、外部播放器深链。
 - **追剧**：精确到集与分钟的进度记忆、首页续看、我在追、最近观看。
-- **体验**：骨架屏、搜索防抖、无障碍播报、窄屏适配、减少动态效果支持。
+- **体验**：骨架屏、搜索防抖、无障碍播报、窄屏适配、减少动态效果支持；播放器音量 / 静音 / 倍速跨集保留，续看提示显示具体时间点。
 - **元数据（可选）**：用户自带 TMDB Key、后端代理不泄露、详情与相关剧、日程导入；不填则完全离线。
 - **字幕与弹幕**：自带字幕/弹幕源、每集持久化、弹幕样式与屏蔽词；应用不内置也不抓取。
 - **日程**：未来 7 天更新一览、TMDB 导入、本地更新提醒。
@@ -196,7 +196,7 @@ drama_hub/
 
 | 命令 | 作用 |
 | --- | --- |
-| `npm test` | 运行 `tests/` 下全部用例（当前 **383** 个），输出通过 / 失败数量 |
+| `npm test` | 运行 `tests/` 下全部用例（当前 **501** 个），输出通过 / 失败数量 |
 | `npm run build` | 用 Vite 打包前端到 `dist/`，验证前端代码可正常构建 |
 
 `tests/` 下各测试文件的用途：
@@ -204,42 +204,52 @@ drama_hub/
 | 测试文件 | 覆盖内容 |
 | --- | --- |
 | `episodes.test.js` | 剧集查找的字符串季集号归一、乱序 / 重复分集整理、坏数据兜底与多季扁平化 |
-| `format.test.js` | 时间、季集标签、百分比与元数据标签空白裁剪去重边界 |
-| `mediaUrl.test.js` | 播放地址协议、SSRF 防护、RFC 5737 文档网段与 IPv4 映射 IPv6 十六进制写法（与抓取层同口径） |
+| `format.test.js` | 时间、季集标签（含无穷大脏数据归零）、百分比与元数据标签空白裁剪去重边界 |
+| `mediaUrl.test.js` | 播放地址协议、SSRF 防护、RFC 5737 文档网段、IPv4 映射 / 兼容 IPv6 与 NAT64 内嵌内网 IPv4（与抓取层同口径） |
 | `parser.test.js` | 搜索页 / 详情页 / 播放页解析与相对地址补全 |
 | `parserReadValue.test.js` | `readValue` 的 text 回退、属性表达式、非法选择器与 data 开关分支 |
-| `ruleMarket.test.js` | 规则仓库站点归一化、筛选与状态统计 |
+| `ruleMarket.test.js` | 规则仓库站点归一化与超长文本截断、名称 / 站点 / 作者 / 描述搜索、状态统计、外链协议白名单、刷新与确认按钮禁用原因、空态与防抖说明 |
 | `qaRuleMarketIndependent.test.js` | 规则仓库卡片状态分流与更新动作的独立回归 |
-| `ruleShareService.test.js` | 规则导出文件名清洗与 JSON 导出 |
-| `fetcher.test.js` | 抓取层 DNS 固定、SSRF 地址边界与中文解码（离线） |
-| `accessibility.test.js` | 剧集卡片与「继续观看」卡片读屏名称的字段顺序、来源数一致性、进度与脏数据容错 |
+| `ruleShareService.test.js` | 规则导出文件名清洗、JSON 导出与导入文件的 2 MB 双阶段限制 |
+| `fetcher.test.js` | 抓取层 DNS 固定、SSRF 地址边界（含 IPv4 兼容 IPv6 写法）与中文解码（离线） |
+| `accessibility.test.js` | 剧集卡片与「继续观看」卡片读屏名称的字段顺序、来源数一致性、季集缺失与不足 1 的小数季号处理、进度与脏数据容错 |
 | `announcer.test.js` | 无障碍播报器在后台标签页与连续播报下的行为 |
-| `repoService.test.js` | 规则仓库来源标识、manifest 解析、坏条目跳过与版本指纹稳定性 |
-| `metadataService.test.js` | 元数据标题归一化、封面装饰、缓存查找与离线降级（不发网络请求） |
+| `announcementOwnership.test.js` | 播放器结果单点播报归属、字幕弹幕就地错误不重复读屏与跨页中文提示不丢失的源码守护 |
+| `repoService.test.js` | 规则仓库来源标识、manifest 解析、坏条目跳过、重复规则 id 消歧与版本指纹稳定性 |
+| `metadataService.test.js` | 元数据标题归一化、封面装饰、缓存查找（含非法播出日期与未来时间戳降级）与离线降级（不发网络请求） |
 | `calendarService.test.js` | 追剧日程 CRUD、损坏数据跳过与未来 7 天更新计算 |
 | `progressService.test.js` | 进度键严格解析（拒绝小数 / 非法季集）、续看定位、历史汇总、追剧开关与关闭记忆降级 |
+| `ruleEditHint.test.js` | 规则体检建议字段的裁剪与中文提示，空白建议不串到别的规则 |
 | `storage.test.js` | 本地存储前缀、非法键容错、损坏数据清理、配额失败与隐私模式降级 |
 | `settingsService.test.js` | 设置升级兼容、坏设置键不重复引导、可选 Token 边界 |
-| `danmakuService.test.js` | 弹幕设置归一化、屏蔽词过滤、JSON / XML 解析、排序限量与远程失败重试 |
-| `subtitleService.test.js` | 手动字幕地址去重上限、每集选择规范化与轨道合并降级 |
-| `playerShortcuts.test.js` | 播放器快捷键在按钮、输入框与读屏角色上的焦点让位 |
+| `danmakuService.test.js` | 弹幕设置归一化、屏蔽词去重 / 提交与过滤、残缺百分号编码标签、JSON / XML 解析（含十六进制颜色与 color 属性）、异常时间点拒绝、排序限量、自动识别时保留无效条目数与远程失败重试 |
+| `subtitleService.test.js` | 手动字幕地址去重上限、残缺百分号编码标签回退、超长文件名省略号、每集选择规范化与轨道合并降级 |
+| `playerShortcuts.test.js` | 播放器快捷键在按钮、输入框、开关 / 选项卡、搜索框与树形 / 表格等读屏角色上的焦点让位 |
 | `builtinTemplateService.test.js` | 内置模板占位域名校验与只读复制、启用落盘不泄漏展示字段 |
-| `externalPlayerService.test.js` | 外部播放器深链的协议安全、字幕参数与打开失败降级 |
+| `externalPlayerService.test.js` | 外部播放器深链的协议安全、字幕参数、禁用时菜单收起与打开失败降级 |
 | `playUrlSafety.test.js` | 播放直链入播放器前的公网地址校验与中文错误 |
-| `notificationService.test.js` | 通知授权状态归一化、每日去重与本地发送失败降级 |
-| `navigationState.test.js` | 滚动位置与搜索状态的隐私模式降级、切页读屏名称 |
-| `apiClient.test.js` | 统一响应解包、HTTP / code 错误、非 Error 异常与中文错误兜底 |
-| `contentService.test.js` | 搜索缓存危险键拒绝、无 id 条目过滤与多来源聚合边界 |
+| `notificationService.test.js` | 通知授权状态归一化、每日去重、正文长度与条数汇总、本地发送失败降级 |
+| `navigationState.test.js` | 滚动位置与搜索状态的隐私模式降级、切页读屏名称与非字符串路径容错 |
+| `apiClient.test.js` | 统一响应解包、HTTP / code 错误、非 Error 异常、参数序列化失败与中文错误兜底 |
+| `contentService.test.js` | 搜索缓存危险键拒绝、无 id 条目与坏规则过滤、多来源聚合边界 |
 | `playerVolume.test.js` | 音量 / 静音三条入口的状态规则与零音量恢复 |
+| `playerPreferences.test.js` | 播放器音量 / 静音 / 倍速的本地读写、脏数据回退与存储失败降级 |
 | `statusDismiss.test.js` | 状态提示自动消失条件与悬停暂停时的淡出复位 |
 | `playerControls.test.js` | 播放器控件自动隐藏条件（焦点在内、错误 / 暂停 / reduce 不隐藏） |
-| `playbackResume.test.js` | 续看秒数还原、时长未知与片尾边界 |
+| `playbackResume.test.js` | 续看秒数还原、时长未知、片尾边界（含不足 5 秒短片）、超过一天的坏进度与中文续看提示文案 |
 | `ruleService.test.js` | 本地规则重复 id、损坏条目跳过与旧规则缺失启用字段时的启停 |
 | `repoServiceDedupe.test.js` | 仓库订阅重复地址与不安全地址跳过 |
-| `selectorPreview.test.js` | 选择器表达式拆分、`:self` 与非法选择器中文错误、多季展开、相对地址补全与播放地址分支 |
-| `ruleDiagnosis.test.js` | 规则体检结论构造、占位域名拦截、中文错误映射、失败字段定位与重复请求防竞态（离线） |
+| `selectorPreview.test.js` | 选择器表达式拆分、`:self` 与非法选择器中文错误、多季展开、相对地址补全、播放地址分支、重复结果与重复分集链接、缺分集链接与 200 行截断说明 |
+| `editorDraft.test.js` | 编辑器空白表单判定、「载入示例」覆盖确认与「测试解析」禁用原因文案 |
+| `playerSources.test.js` | 多来源切换的忙碌与常规中文提示 |
+| `controlHints.test.js` | 字幕 / 弹幕、规则导入 / 导出 / 编辑器清空 HTML、仓库预览与勾选、内置模板启用、详情页来源切换、规则体检、首次引导、安装弹层、Token、首页搜索、日程导入 / 提醒、播放器核心控件与进度条等按钮的禁用原因文案 |
+| `ruleDiagnosis.test.js` | 规则体检结论构造、脏分集不误报成功、占位域名拦截、中文错误映射、失败字段定位与重复请求防竞态（离线） |
+| `electronNavigation.test.js` | 桌面端窗口导航放行 / 外链 / 危险协议分流，加载失败的中文错误提示 |
+| `electronPackaging.test.js` | Windows 单文件打包入口、资源清单、portable 目标与主进程最小权限配置守护 |
+| `serverStatic.test.js` | 桌面端 SPA 路由回落与缺失打包资源的统一中文 404 |
+| `serverApiContract.test.js` | 本地 API 的 `{ code, data, message }` 契约、必填参数与仓库地址边界（只连本机临时服务） |
 
-**测试完全离线**：全部用例只使用本地字符串、假数据和已安装的 cheerio，不访问任何站点、不发起网络请求、不采集任何数据，也不写入临时文件；抓取层测试临时设置的运行环境会在结束时恢复。
+**测试不访问外网**：用例只使用本地字符串、假数据和已安装的 cheerio；新增的接口测试会在随机本机端口临时启动后端（`127.0.0.1`），静态资源测试会创建临时目录并在结束后删除。不访问任何外部站点、不采集任何数据；抓取层测试临时设置的运行环境会在结束时恢复。
 
 ---
 

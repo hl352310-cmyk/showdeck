@@ -5,6 +5,7 @@ import StatusMessage from '../components/StatusMessage.jsx'
 import useSkeletonExit from '../utils/useSkeletonExit.js'
 import useStaggerReady from '../utils/useStaggerReady.js'
 import { announceStatus } from '../utils/announcer.js'
+import { describeMetaRefreshDisabled, describeSourceSwitchDisabled } from '../utils/controlHints.js'
 import contentService from '../services/contentService.js'
 import ruleService from '../services/ruleService.js'
 import progressService from '../services/progressService.js'
@@ -348,6 +349,8 @@ export default function DetailPage() {
 
   // 本地已有封面时绝不覆盖；只有缺封面且配置了 Token 才用 TMDB 海报。
   const heroCoverUrl = drama && (drama.coverUrl || (metaInfo && metaInfo.posterUrl)) || ''
+  const metaHint = describeMetaRefreshDisabled(metaLoading)
+  const sourceSwitchHint = describeSourceSwitchDisabled(switchingSource, loading)
 
   return (
     <div className="page detail-page">
@@ -422,6 +425,8 @@ export default function DetailPage() {
                   onClick={() => handleSwitchSource(source)}
                   disabled={switchingSource || loading}
                   aria-pressed={active}
+                  aria-describedby={sourceSwitchHint ? 'source-switch-hint' : undefined}
+                  title={sourceSwitchHint || undefined}
                 >
                   <strong>{source.ruleName || '未命名来源'}</strong>
                   <span>{source.siteUrl || '来源地址未标注'}</span>
@@ -430,6 +435,7 @@ export default function DetailPage() {
             })}
           </div>
           <p className="source-hint">切换来源会重新加载这部剧的分集；播放地址由所选来源的规则解析。</p>
+          {sourceSwitchHint ? <p id="source-switch-hint" className="sr-only">{sourceSwitchHint}</p> : null}
         </section>
       ) : null}
 
@@ -444,11 +450,14 @@ export default function DetailPage() {
               type="button"
               className="btn btn-small btn-ghost"
               onClick={handleRefreshMeta}
-              disabled={metaLoading}
+              disabled={Boolean(metaHint)}
+              aria-describedby={metaHint ? 'meta-refresh-hint' : undefined}
+              title={metaHint || undefined}
             >
               {metaLoading ? '加载中…' : '刷新'}
             </button>
           </div>
+          <span id="meta-refresh-hint" className="sr-only">{metaHint}</span>
           {metaLoading ? <p className="meta-hint">正在从 TMDB 获取简介与评分…</p> : null}
           {!metaLoading && !metaInfo && metaError ? <p className="meta-hint">{metaError}</p> : null}
           {!metaLoading && metaInfo ? (

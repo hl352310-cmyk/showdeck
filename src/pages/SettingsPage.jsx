@@ -12,6 +12,7 @@ import {
 import settingsService from '../services/settingsService.js'
 import metadataService from '../services/metadataService.js'
 import { announceStatus } from '../utils/announcer.js'
+import { describeTokenActionDisabled } from '../utils/controlHints.js'
 
 // 与 styles.css 的 --duration-normal / --theme-fade 同值；修改令牌时必须同步此处。
 const THEME_FADE_MS = 220
@@ -28,6 +29,13 @@ export default function SettingsPage() {
   const [metaConfigured, setMetaConfigured] = useState(() => settingsService.hasMetadataToken())
   const [metaTesting, setMetaTesting] = useState(false)
   const [metaTestResult, setMetaTestResult] = useState({ ok: false, text: '' })
+  const saveHint = describeTokenActionDisabled('save', { draft: tokenDraft })
+  const clearHint = describeTokenActionDisabled('clear', { draft: tokenDraft, configured: metaConfigured })
+  const testHint = describeTokenActionDisabled('test', {
+    draft: tokenDraft,
+    configured: metaConfigured,
+    testing: metaTesting,
+  })
 
   // 从别的页面返回时同步一次，避免开关显示滞后。
   useEffect(() => {
@@ -157,6 +165,7 @@ export default function SettingsPage() {
     const draft = tokenDraft.trim()
     if (!draft) {
       setMetaTestResult({ ok: false, text: NO_METADATA_TOKEN_HINT })
+      announceStatus(NO_METADATA_TOKEN_HINT)
       return
     }
     setMetaTesting(true)
@@ -165,7 +174,9 @@ export default function SettingsPage() {
       setMetaTestResult({ ok: result.ok, text: result.message })
       announceStatus(result.message)
     } catch (error) {
-      setMetaTestResult({ ok: false, text: error.message || '连接测试失败，请稍后重试。' })
+      const text = error.message || '连接测试失败，请稍后重试。'
+      setMetaTestResult({ ok: false, text })
+      announceStatus(text)
     } finally {
       setMetaTesting(false)
     }
@@ -278,8 +289,9 @@ export default function SettingsPage() {
             type="button"
             className="btn btn-small btn-primary"
             onClick={handleSaveToken}
-            disabled={!tokenDraft.trim()}
-            title={!tokenDraft.trim() ? '请先填写 Token；清空请点「清除」' : undefined}
+            disabled={Boolean(saveHint)}
+            aria-describedby={saveHint ? 'token-save-hint' : undefined}
+            title={saveHint || undefined}
           >
             保存
           </button>
@@ -287,7 +299,9 @@ export default function SettingsPage() {
             type="button"
             className="btn btn-small"
             onClick={handleClearToken}
-            disabled={!metaConfigured && !tokenDraft.trim()}
+            disabled={Boolean(clearHint)}
+            aria-describedby={clearHint ? 'token-clear-hint' : undefined}
+            title={clearHint || undefined}
           >
             清除
           </button>
@@ -295,12 +309,17 @@ export default function SettingsPage() {
             type="button"
             className="btn btn-small btn-secondary"
             onClick={handleTestToken}
-            disabled={metaTesting || !tokenDraft.trim()}
+            disabled={Boolean(testHint)}
+            aria-describedby={testHint ? 'token-test-hint' : undefined}
+            title={testHint || undefined}
           >
             {metaTesting ? '正在测试…' : '连接测试'}
           </button>
           <span className="notice-hint">测试会用《Friends》向 TMDB 发一次只读请求。</span>
         </div>
+        {saveHint ? <p id="token-save-hint" className="sr-only">{saveHint}</p> : null}
+        {clearHint ? <p id="token-clear-hint" className="sr-only">{clearHint}</p> : null}
+        {testHint ? <p id="token-test-hint" className="sr-only">{testHint}</p> : null}
         {metaTestResult.text ? (
           <StatusMessage
             variant={metaTestResult.ok ? 'success' : 'warning'}

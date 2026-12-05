@@ -16,17 +16,40 @@ export function toText(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/** 卡片里的单主机名最长展示字符数，超出用省略号，避免超长脏地址撑破布局。 */
+const MAX_HOST_LABEL = 60
+
 /** 从 URL 取主机名，解析失败时回退到原文（仅展示，不做跳转）。 */
 export function hostnameOf(rawUrl) {
   const text = toText(rawUrl)
   if (!text) {
     return '站点地址未提供'
   }
+  let label = text
   try {
     const parsed = new URL(text)
-    return parsed.hostname.toLowerCase() || text
+    label = parsed.hostname.toLowerCase() || text
   } catch (error) {
-    return text
+    // 保留原文供用户排查，但只允许显示实际写坏的那一段，不让长串撑破卡片。
+  }
+  return label.length > MAX_HOST_LABEL ? `${label.slice(0, MAX_HOST_LABEL)}…` : label
+}
+
+/**
+ * 只把 http(s) 地址渲染成可点击外链。
+ * 仓库地址由用户填写，缓存内容来自外部文件；展示层再拦一道协议白名单，
+ * 避免 javascript:/data:/file: 等写法变成可点击链接。返回空串表示只能当纯文本展示。
+ */
+export function safeLinkHref(rawUrl) {
+  const text = toText(rawUrl)
+  if (!text) {
+    return ''
+  }
+  try {
+    const parsed = new URL(text)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : ''
+  } catch (error) {
+    return ''
   }
 }
 
@@ -261,7 +284,7 @@ export function buildMarketItems(repos, caches, localRules) {
   return items
 }
 
-/** 按筛选标签与搜索词过滤；搜索词命中名称、站点、来源、作者或仓库名。 */
+/** 按筛选标签与搜索词过滤；搜索词命中名称、站点、来源、作者、仓库名或描述。 */
 export function filterMarketItems(items, filter, query) {
   const term = toText(query).toLocaleLowerCase('zh-CN')
   return (Array.isArray(items) ? items : []).filter((item) => {
@@ -274,11 +297,83 @@ export function filterMarketItems(items, filter, query) {
     if (!term) {
       return true
     }
-    return [item.name, item.siteUrl, item.siteHost, item.source, item.author, item.repoName]
+    return [item.name, item.siteUrl, item.siteHost, item.source, item.author, item.repoName, item.description]
       .map((value) => toText(value).toLocaleLowerCase('zh-CN'))
       .join(' ')
       .includes(term)
   })
+}
+
+/**
+ * 刷新按钮的禁用原因；返回空串表示可以点击。
+ * 禁用态按钮本身不触发读屏，必须把原因关联到按钮并写进静态文本，
+ * 否则用户（尤其读屏用户）只会遇到一个「点不动」的图标。
+ */
+export function describeRefreshDisabled(repoCount, refreshing) {
+  if (refreshing) {
+    return '正在刷新仓库，请稍候。'
+  }
+  if (!Number(repoCount)) {
+    return '还没有订阅仓库，请先在规则页填写仓库地址。'
+  }
+  return ''
+}
+
+/** 安装 / 更新弹层确认按钮的禁用原因；空串表示可点。 */
+export function describeConfirmDisabled(acknowledged, busy, isUpdate = false) {
+  if (busy) {
+    return isUpdate ? '正在更新，请稍候。' : '正在安装，请稍候。'
+  }
+  if (!acknowledged) {
+    return '请先勾选上方的确认项。'
+  }
+  return ''
+}
+
+/**
+ * 搜索框的静态说明：防抖期间也保持可读，避免读屏用户以为输入没生效。
+ * @param {boolean} searching 是否正在等待防抖结束
+ * @returns {string} 中文说明
+ */
+export function describeMarketSearchHint(searching) {
+  return searching
+    ? '正在等待输入结束，马上筛选规则。'
+    : '停止输入约 0.3 秒后自动筛选规则。'
+}
+
+/** 空态标题里最多显示多少字符的关键词，避免超长脏输入撑破卡片。 */
+const EMPTY_QUERY_MAX = 40
+
+/**
+ * 空列表时按筛选与关键词给出具体原因；纯文案函数，不读取任何数据。
+ * @param {string} filter 当前筛选：all / installed / updatable
+ * @param {string} query 当前关键词
+ * @returns {{ title: string, description: string }} 中文标题与下一步说明
+ */
+export function describeMarketEmpty(filter, query) {
+  const keyword = toText(query).slice(0, EMPTY_QUERY_MAX)
+  if (keyword) {
+    return {
+      title: `没有找到与「${keyword}」匹配的规则`,
+      description: '换个关键词，或清空筛选查看全部规则。',
+    }
+  }
+  if (filter === 'installed') {
+    return {
+      title: '还没有已安装的规则',
+      description: '看到需要的规则后点「安装」；安装后默认停用，请到规则页确认后再启用。',
+    }
+  }
+  if (filter === 'updatable') {
+    return {
+      title: '暂时没有可更新的规则',
+      description: '当前没有发现新版本；仓库内容变化后，这里会提示你确认再更新。',
+    }
+  }
+  return {
+    title: '没有符合条件的规则',
+    description: '可换个筛选或关键词；仓库内容由你自行订阅，应用不内置规则。',
+  }
 }
 
 /** 统计三个筛选 chip 的数量。 */

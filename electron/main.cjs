@@ -12,6 +12,7 @@ const { app, BrowserWindow, shell, dialog } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
+const { classifyNavigation, formatLoadFailure } = require('./navigation.cjs')
 
 let backend = null
 let mainWindow = null
@@ -57,7 +58,7 @@ async function createWindow() {
   try {
     const result = await startBackend(distDir)
     backend = result.server
-    const url = `http://127.0.0.1:${result.port}/`
+    const appUrl = `http://127.0.0.1:${result.port}/`
 
     mainWindow = new BrowserWindow({
       width: 1280,
@@ -66,6 +67,8 @@ async function createWindow() {
       minHeight: 600,
       title: 'showdeck 剧集聚合',
       backgroundColor: '#101018',
+      // 等首屏真正绘制完再显示，避免本地服务启动慢时先闪一块空白。
+      show: false,
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
@@ -73,14 +76,41 @@ async function createWindow() {
       },
     })
 
-    mainWindow.loadURL(url)
-
-    // 外部链接用系统浏览器打开，不在应用窗口内导航。
-    mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
-      if (/^https?:/i.test(target)) {
-        shell.openExternal(target)
+    mainWindow.once('ready-to-show', () => {
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.show()
       }
+    })
+    mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
+      if (isMainFrame && mainWindow && !mainWindow.isDestroyed()) {
+        dialog.showErrorBox('页面加载失败', formatLoadFailure(errorCode))
+      }
+    })
+
+    // 站内导航留在窗口内；外部 http(s) 链接交给系统浏览器；其余协议直接拦截。
+    function handleNavigation(target) {
+      const decision = classifyNavigation(appUrl, target)
+      if (decision.action === 'external') {
+        shell.openExternal(decision.url)
+      }
+      return decision
+    }
+
+    mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
+      handleNavigation(target)
       return { action: 'deny' }
+    })
+    mainWindow.webContents.on('will-navigate', (event, target) => {
+      const decision = handleNavigation(target)
+      if (decision.action !== 'allow') {
+        event.preventDefault()
+      }
+    })
+
+    mainWindow.loadURL(appUrl).catch((error) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        dialog.showErrorBox('页面加载失败', formatLoadFailure(error && error.code))
+      }
     })
 
     mainWindow.on('closed', () => {

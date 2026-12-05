@@ -98,7 +98,9 @@ function readCache(tmdbId) {
     return null
   }
   const fetchedAt = Date.parse(entry.fetchedAt)
-  if (!Number.isFinite(fetchedAt) || Date.now() - fetchedAt > CACHE_TTL_MS) {
+  const now = Date.now()
+  // 未来时间戳（系统时钟回拨或手工改坏）不能让一条旧缓存永久有效。
+  if (!Number.isFinite(fetchedAt) || fetchedAt > now + 5 * 60 * 1000 || now - fetchedAt > CACHE_TTL_MS) {
     storage.remove(key)
     removeIndexFor(id)
     return null
@@ -208,14 +210,32 @@ function pickBest(list, drama) {
   return best
 }
 
-/** 解析 TMDB 的 YYYY-MM-DD 为本地 Date，避免 UTC 解析导致星期偏移。 */
-function parseAirDate(text) {
+/**
+ * 解析 TMDB 的 YYYY-MM-DD 为本地 Date，避免 UTC 解析导致星期偏移。
+ * 必须先核对年月日是否真的存在：JS 的 Date 会把 2026-13-45 自动进位到
+ * 别的月份，脏日期会被当成正常播出日写进周更日程。
+ */
+export function parseAirDate(text) {
   const matched = /^(\d{4})-(\d{2})-(\d{2})/.exec(typeof text === 'string' ? text : '')
   if (!matched) {
     return null
   }
-  const date = new Date(Number(matched[1]), Number(matched[2]) - 1, Number(matched[3]))
-  return Number.isNaN(date.getTime()) ? null : date
+  const year = Number(matched[1])
+  const month = Number(matched[2])
+  const day = Number(matched[3])
+  if (year < 1000 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null
+  }
+  const date = new Date(year, month - 1, day)
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null
+  }
+  return date
 }
 
 /** Date 的周日（0）转换成项目内部的 7。 */

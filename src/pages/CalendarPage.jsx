@@ -3,6 +3,7 @@ import ConfirmButton from '../components/ConfirmButton.jsx'
 import ErrorNotice from '../components/ErrorNotice.jsx'
 import StatusMessage from '../components/StatusMessage.jsx'
 import { announceStatus } from '../utils/announcer.js'
+import { describeCalendarImportDisabled, describeNoticeDisabled } from '../utils/controlHints.js'
 import useStaggerReady from '../utils/useStaggerReady.js'
 import calendarService, { WEEKDAY_FULL_LABELS, WEEKDAY_LABELS } from '../services/calendarService.js'
 import notificationService from '../services/notificationService.js'
@@ -175,15 +176,23 @@ export default function CalendarPage() {
     })
     setFormError('')
     setMessage({ type: 'info', text: `正在编辑《${entry.title}》，修改后点「保存日程」。` })
-    if (titleInputRef.current) {
-      titleInputRef.current.focus({ preventScroll: true })
+    focusCalendarForm()
+  }
+
+  /** 把焦点与视口一起交给表单输入框；移动端空态按钮也能直接定位到表单。 */
+  function focusCalendarForm() {
+    const input = titleInputRef.current
+    if (!input || typeof input.focus !== 'function') {
+      return
     }
-    if (formRef.current && typeof formRef.current.scrollIntoView === 'function') {
-      const reduce =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      formRef.current.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
+    input.focus({ preventScroll: true })
+    if (typeof input.scrollIntoView !== 'function') {
+      return
     }
+    const reduce =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    input.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
   }
 
   /** 取消编辑，不写本地。 */
@@ -259,6 +268,9 @@ export default function CalendarPage() {
     }
   }
 
+  const importHint = describeCalendarImportDisabled(importing, following.length)
+  const noticeHint = describeNoticeDisabled(requesting, permission)
+
   // denied 是终态而非错误：静态指引，按钮保持禁用，不出现「请重试」。
   const permissionText = permission === 'denied'
     ? '已拒绝：请在浏览器站点设置中允许通知；日程功能不受影响。'
@@ -301,7 +313,9 @@ export default function CalendarPage() {
               type="button"
               className="btn btn-small btn-secondary"
               onClick={handleImportAiring}
-              disabled={importing || following.length === 0}
+              disabled={Boolean(importHint)}
+              aria-describedby={importHint ? 'calendar-import-hint' : undefined}
+              title={importHint || undefined}
             >
               {importing ? '正在导入…' : '从 TMDB 导入播出日期'}
             </button>
@@ -309,6 +323,7 @@ export default function CalendarPage() {
               {following.length > 0 ? `当前在追 ${following.length} 部剧` : '还没有在追的剧'}
             </span>
           </div>
+          <span id="calendar-import-hint" className="sr-only">{importHint}</span>
           {importResult ? (
             <StatusMessage variant={importResult.variant} description={importResult.text} autoDismiss={false} />
           ) : null}
@@ -339,11 +354,14 @@ export default function CalendarPage() {
               type="button"
               className="btn btn-small btn-secondary"
               onClick={handleEnableNotice}
-              disabled={requesting || permission === 'unsupported' || permission === 'denied'}
+              disabled={Boolean(noticeHint)}
+              aria-describedby={noticeHint ? 'calendar-notice-hint' : undefined}
+              title={noticeHint || undefined}
             >
               {requesting ? '正在等待授权…' : '开启本地提醒'}
             </button>
             <span className="notice-hint">点击后浏览器会弹出授权提示，由你决定是否允许。</span>
+            <span id="calendar-notice-hint" className="sr-only">{noticeHint}</span>
           </div>
         )}
         {noticeMessage.text && noticeMessage.type !== 'error' ? (
@@ -462,25 +480,14 @@ export default function CalendarPage() {
             variant="empty"
             title="还没有更新日程"
             description="在上方填一次剧名和星期，就能把周更时间记在这里；日程只保存在本机。"
-            primary={{
-              label: '添加日程',
-              onClick: () => titleInputRef.current && titleInputRef.current.focus({ preventScroll: true }),
-            }}
+            primary={{ label: '添加日程', onClick: focusCalendarForm }}
           />
         ) : groups.length === 0 ? (
           <StatusMessage
             variant="empty"
             title="未来 7 天没有更新"
             description="你的日程都在，下周同一时间会再出现在这里。"
-            primary={{ label: '添加日程', onClick: () => {
-              if (!formRef.current) {
-                return
-              }
-              const reduce =
-                typeof window.matchMedia === 'function' &&
-                window.matchMedia('(prefers-reduced-motion: reduce)').matches
-              formRef.current.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' })
-            } }}
+            primary={{ label: '添加日程', onClick: focusCalendarForm }}
           />
         ) : (
           <div className={`calendar-days${groupStagger ? ' stagger-group' : ''}`}>

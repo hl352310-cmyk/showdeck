@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { RULE_REPOSITORY_DISCLAIMER_TEXT } from '../models/schemas.js'
 import { announceError } from '../utils/announcer.js'
-import { countSelectorGroups } from '../utils/ruleMarket.js'
+import { describeInstallBusyDisabled } from '../utils/controlHints.js'
+import { countSelectorGroups, describeConfirmDisabled, safeLinkHref } from '../utils/ruleMarket.js'
 
 /**
  * 规则安装 / 更新确认层。
@@ -21,6 +22,8 @@ export default function RuleInstallDialog({
   const onCloseRef = useRef(onClose)
   const busyRef = useRef(false)
   const errorId = useId()
+  const confirmHintId = useId()
+  const busyHintId = useId()
   const [acknowledged, setAcknowledged] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -93,6 +96,11 @@ export default function RuleInstallDialog({
 
   const groupCount = countSelectorGroups(item.selectors)
   const confirmLabel = isUpdate ? '确认更新' : '确认安装'
+  const confirmHint = describeConfirmDisabled(acknowledged, busy, isUpdate)
+  const busyHint = describeInstallBusyDisabled(busy, isUpdate)
+  const confirmDescribedBy = [error ? errorId : '', confirmHint ? confirmHintId : '']
+    .filter(Boolean)
+    .join(' ')
 
   function handleBackdropMouseDown(event) {
     if (event.target === event.currentTarget && !busy) {
@@ -145,6 +153,8 @@ export default function RuleInstallDialog({
             className="btn btn-small"
             onClick={onClose}
             disabled={busy}
+            aria-describedby={busyHint ? busyHintId : undefined}
+            title={busyHint || undefined}
           >
             关闭
           </button>
@@ -170,9 +180,13 @@ export default function RuleInstallDialog({
           <div className="preview-info-row">
             <span className="preview-label">原始 URL</span>
             <span className="preview-value">
-              <a href={item.repoUrl} target="_blank" rel="noopener noreferrer">
-                {item.repoUrl}
-              </a>
+              {safeLinkHref(item.repoUrl) ? (
+                <a href={safeLinkHref(item.repoUrl)} target="_blank" rel="noopener noreferrer">
+                  {item.repoUrl}
+                </a>
+              ) : (
+                <span>{item.repoUrl || '未提供'}</span>
+              )}
             </span>
           </div>
 
@@ -186,6 +200,8 @@ export default function RuleInstallDialog({
               checked={acknowledged}
               onChange={(event) => setAcknowledged(event.target.checked)}
               disabled={busy}
+              aria-describedby={busyHint ? busyHintId : undefined}
+              title={busyHint || undefined}
             />
             <span>
               {isUpdate
@@ -200,17 +216,28 @@ export default function RuleInstallDialog({
             </p>
           ) : null}
 
+          {confirmHint ? <p id={confirmHintId} className="sr-only">{confirmHint}</p> : null}
+          {busyHint ? <p id={busyHintId} className="sr-only">{busyHint}</p> : null}
+
           <div className="market-dialog-actions">
             <button
               type="button"
               className="btn btn-primary"
               onClick={handleConfirm}
-              disabled={!acknowledged || busy}
-              aria-describedby={error ? errorId : undefined}
+              disabled={Boolean(confirmHint)}
+              aria-describedby={confirmDescribedBy || undefined}
+              title={confirmHint || undefined}
             >
               {busy ? (isUpdate ? '正在更新…' : '正在安装…') : confirmLabel}
             </button>
-            <button type="button" className="btn" onClick={onClose} disabled={busy}>
+            <button
+              type="button"
+              className="btn"
+              onClick={onClose}
+              disabled={busy}
+              aria-describedby={busyHint ? busyHintId : undefined}
+              title={busyHint || undefined}
+            >
               取消
             </button>
           </div>

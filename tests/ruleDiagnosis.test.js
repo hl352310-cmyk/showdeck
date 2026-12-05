@@ -110,6 +110,17 @@ describe('结论构造纯函数', () => {
     assert.match(emptyPlay.fixHint, /play\.videoSrc/)
   })
 
+  it('分集列表只有脏数据时体检结论不误报成功', () => {
+    const broken = [{ episodes: [null, '坏数据', 42] }, null, { episodes: 'oops' }]
+    const conclusion = buildDetailConclusion(broken)
+    assert.equal(conclusion.ok, false)
+    assert.match(conclusion.detail, /没有解析出分集/)
+    assert.equal(conclusion.fixTarget, 'selectors.detail.episodes')
+
+    const mixed = [{ episodes: [null, { index: 1, detailUrl: 'https://example.com/play/1' }] }]
+    assert.equal(buildDetailConclusion(mixed).detail, '解析出 1 季、1 集。')
+  })
+
   it('finalizeDiagnosis 全通过时给出 done 顶层结论并保留三段', () => {
     const stages = [
       buildConclusion('search', true, '命中 1 条结果。'),

@@ -16,6 +16,7 @@ import settingsService from '../services/settingsService.js'
 import metadataService from '../services/metadataService.js'
 import { findEpisode } from '../utils/episodes.js'
 import { formatEpisodeLabel, formatTime } from '../utils/format.js'
+import { describeSearchDisabled } from '../utils/controlHints.js'
 
 /** 首页：300ms 防抖搜索 +「继续观看 / 我在追」+ 加载 / 空 / 错误 / 降级提示。 */
 export default function HomePage() {
@@ -251,8 +252,10 @@ export default function HomePage() {
     }
 
     if (!source) {
-      setLocalNotice('这一集的播放信息已过期，已带你回到详情页，请重新进入。')
-      navigate(`/detail/${encodeURIComponent(entry.dramaId)}`)
+      // 首页是 keyed 路由，跳走后会卸载；提示必须交给详情页显示，否则用户看不到原因。
+      navigate(`/detail/${encodeURIComponent(entry.dramaId)}`, {
+        state: { notice: '这一集的播放信息已过期，已带你回到详情页，请重新进入。' },
+      })
       return
     }
 
@@ -341,6 +344,9 @@ export default function HomePage() {
     }
   }
 
+  // 禁用原因必须同时出现在 title 与读屏关联的文本里，否则用户只遇到一个点不动的按钮。
+  const searchHint = describeSearchDisabled(input, loading)
+
   return (
     <div className="page home-page">
       <header className="page-header">
@@ -377,9 +383,16 @@ export default function HomePage() {
             </button>
           ) : null}
         </div>
-        <button className="btn btn-primary search-button" type="submit" disabled={!input.trim()}>
-          搜索
+        <button
+          className="btn btn-primary search-button"
+          type="submit"
+          disabled={Boolean(searchHint)}
+          aria-describedby={searchHint ? 'search-hint' : undefined}
+          title={searchHint || undefined}
+        >
+          {loading ? '正在搜索…' : '搜索'}
         </button>
+        <span id="search-hint" className="sr-only">{searchHint}</span>
       </form>
 
       {error ? (

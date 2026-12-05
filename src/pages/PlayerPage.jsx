@@ -17,23 +17,31 @@ import { buildProgressKey } from '../models/schemas.js'
 import { findEpisode, flattenEpisodes } from '../utils/episodes.js'
 import { formatTime } from '../utils/format.js'
 import { shouldHandlePlayerShortcut } from '../utils/playerShortcuts.js'
+import { describeSourceSwitch } from '../utils/playerSources.js'
+import {
+  describeEpisodeNavDisabled,
+  describePlayerControlsDisabled,
+  describeSeekDisabled,
+} from '../utils/controlHints.js'
 import { canAutoHideControls } from '../utils/playerControls.js'
-import { resolveResumePosition } from '../utils/playbackResume.js'
+import { buildResumeNotice, resolveResumePosition } from '../utils/playbackResume.js'
 import {
   clampVolume,
   resolveMuteToggle,
   resolveVolumeDelta,
   resolveVolumeInput,
 } from '../utils/playerVolume.js'
+import {
+  PLAYER_SPEEDS,
+  readPlayerPreferences,
+  savePlayerPreferences,
+} from '../utils/playerPreferences.js'
 
 /** 精确指针设备才启用 hover 时间预览；触摸设备不显示。 */
 const FINE_POINTER =
   typeof window !== 'undefined' &&
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(pointer: fine)').matches
-
-/** 倍速档位，按数组顺序循环。 */
-const SPEEDS = [0.75, 1, 1.25, 1.5, 2]
 
 const REDUCE_MOTION =
   typeof window !== 'undefined' &&
@@ -124,9 +132,11 @@ export default function PlayerPage() {
   const [notice, setNotice] = useState(null)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [hoverPreview, setHoverPreview] = useState(null)
-  const [muted, setMuted] = useState(false)
-  const [volume, setVolume] = useState(1)
-  const [speedIndex, setSpeedIndex] = useState(1)
+  // 切集会按 progressKey 重挂载；从本地偏好恢复，避免音量 / 倍速突然跳回默认。
+  const [initialPreferences] = useState(readPlayerPreferences)
+  const [muted, setMuted] = useState(initialPreferences.muted)
+  const [volume, setVolume] = useState(initialPreferences.volume)
+  const [speedIndex, setSpeedIndex] = useState(initialPreferences.speedIndex)
   const [pipAvailable, setPipAvailable] = useState(false)
   const [controlsHidden, setControlsHidden] = useState(false)
   const [switchingSource, setSwitchingSource] = useState(false)
@@ -272,6 +282,11 @@ export default function PlayerPage() {
     return () => document.removeEventListener('fullscreenchange', syncFullscreen)
   }, [])
 
+  // 偏好变化即写本地；下次进播放页或切集后沿用同一套听觉设置。
+  useEffect(() => {
+    savePlayerPreferences({ volume, muted, speedIndex })
+  }, [volume, muted, speedIndex])
+
   // P1：音量 / 静音 / 倍速同步到原生 video 元素
   useEffect(() => {
     const video = videoRef.current
@@ -280,7 +295,7 @@ export default function PlayerPage() {
     }
     video.volume = clampVolume(volume)
     video.muted = muted
-    video.playbackRate = SPEEDS[speedIndex]
+    video.playbackRate = PLAYER_SPEEDS[speedIndex]
   }, [volume, muted, speedIndex, playUrl])
 
   // P1：画中画能力检测（仅能力检测，不主动进入）
@@ -415,10 +430,9 @@ export default function PlayerPage() {
         video.currentTime = resumeAt
         positionRef.current = resumeAt
         setCurrentTime(resumeAt)
-        setNotice({
-          text: `已从第 ${Math.floor(resumeAt / 60)} 分钟继续播放。`,
-          fromStart: true,
-        })
+        const text = buildResumeNotice(resumeAt)
+        setNotice({ text, fromStart: true })
+        announceStatus(text)
       } catch (seekError) {
         // 某些浏览器在 metadata 阶段还不允许 seek，忽略即可，不影响播放。
       }
@@ -463,7 +477,9 @@ export default function PlayerPage() {
       positionRef.current = next
       setCurrentTime(Math.floor(next))
     } catch (seekError) {
-      setNotice({ text: '当前视频还不支持拖动进度。', fromStart: false })
+      const text = '当前视频还不支持拖动进度。'
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
     }
   }, [])
 
@@ -478,7 +494,9 @@ export default function PlayerPage() {
       positionRef.current = value
       setCurrentTime(Math.floor(value))
     } catch (seekError) {
-      setNotice({ text: '当前视频还不支持拖动进度。', fromStart: false })
+      const text = '当前视频还不支持拖动进度。'
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
     }
   }
 
@@ -646,20 +664,21 @@ export default function PlayerPage() {
       return
     }
     if (typeof frame.requestFullscreen !== 'function') {
-      setNotice({
-        text: '当前浏览器或环境不支持全屏播放，请检查浏览器设置。',
-        fromStart: false,
-      })
+      const text = '当前浏览器或环境不支持全屏播放，请检查浏览器设置。'
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
       return
     }
     frame.requestFullscreen().catch(() => {
-      setNotice({ text: '无法进入全屏，请检查浏览器设置后重试。', fromStart: false })
+      const text = '无法进入全屏，请检查浏览器设置后重试。'
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
     })
   }, [])
 
   /** 倍速循环：0.75 → 1 → 1.25 → 1.5 → 2 → 0.75。 */
   function cycleSpeed() {
-    setSpeedIndex((index) => (index + 1) % SPEEDS.length)
+    setSpeedIndex((index) => (index + 1) % PLAYER_SPEEDS.length)
   }
 
   function handleVolumeInput(event) {
@@ -672,7 +691,9 @@ export default function PlayerPage() {
   async function togglePip() {
     const video = videoRef.current
     if (!video || !document.pictureInPictureEnabled) {
-      setNotice({ text: '当前浏览器不支持画中画。', fromStart: false })
+      const text = '当前浏览器不支持画中画。'
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
       return
     }
     try {
@@ -682,7 +703,9 @@ export default function PlayerPage() {
         await video.requestPictureInPicture()
       }
     } catch (pipError) {
-      setNotice({ text: '画中画开启失败，请检查浏览器设置。', fromStart: false })
+      const text = '画中画开启失败，请检查浏览器设置。'
+      setNotice({ text, fromStart: false })
+      announceStatus(text)
     }
   }
 
@@ -904,12 +927,16 @@ export default function PlayerPage() {
   // P1 浮层进度条只接受 0–1 无单位比值，scaleX 不接受百分比
   const ratio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0
   const controlsDisabled = !playUrl || Boolean(error)
+  const controlsHint = describePlayerControlsDisabled({ loading, error, playUrl })
+  const seekHint = describeSeekDisabled(controlsHint, duration)
+  const fullscreenHint = playUrl ? '' : '还没有可播放的地址，暂时无法进入全屏。'
   // 外部播放器只接受已解析、已通过安全校验的 http(s) 直链
   const playUrlSafe = validateMediaUrl(playUrl).ok
   const externalDisabled = controlsDisabled || !playUrlSafe
   const externalDisabledReason = controlsDisabled
     ? '当前没有可用的播放地址，无法在外部播放器打开。'
     : '当前播放地址不符合安全要求，已禁止在外部播放器打开。'
+  const sourceHint = describeSourceSwitch(switchingSource, sources.length)
   const errorLink = errorKind === 'rule'
     ? { to: '/rules', label: '前往规则页' }
     : {
@@ -926,7 +953,13 @@ export default function PlayerPage() {
       </div>
 
       {sources.length > 1 ? (
-        <div className="player-source-switch" role="group" aria-label="切换播放来源">
+        <div
+          className="player-source-switch"
+          role="group"
+          aria-label="切换播放来源"
+          aria-busy={switchingSource}
+          aria-describedby={sourceHint ? 'player-source-hint' : undefined}
+        >
           <span className="player-source-label">播放来源</span>
           {sources.map((source, index) => {
             const active = source.ruleId === (context && context.ruleId)
@@ -938,12 +971,13 @@ export default function PlayerPage() {
                 onClick={() => handleSwitchSource(source)}
                 disabled={switchingSource}
                 aria-pressed={active}
+                aria-describedby={switchingSource ? 'player-source-hint' : undefined}
               >
                 {source.ruleName || '未命名来源'}
               </button>
             )
           })}
-          <span className="player-source-hint">由你启用的规则提供，切换后重新解析播放地址</span>
+          <span className="player-source-hint" id="player-source-hint">{sourceHint}</span>
         </div>
       ) : null}
 
@@ -1022,6 +1056,9 @@ export default function PlayerPage() {
         </div>
 
         <div className="player-controls panel">
+          <span id="player-controls-disabled-hint" className="sr-only">{controlsHint}</span>
+          <span id="player-seek-disabled-hint" className="sr-only">{seekHint}</span>
+          <span id="player-fullscreen-disabled-hint" className="sr-only">{fullscreenHint}</span>
           <div className="player-control-row">
             <button
               type="button"
@@ -1029,6 +1066,8 @@ export default function PlayerPage() {
               onClick={togglePlay}
               disabled={controlsDisabled}
               aria-label={playing ? '暂停' : '播放'}
+              aria-describedby={controlsHint ? 'player-controls-disabled-hint' : undefined}
+              title={controlsHint || undefined}
             >
               {playing ? (
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z" /></svg>
@@ -1042,6 +1081,8 @@ export default function PlayerPage() {
               onClick={toggleMute}
               disabled={controlsDisabled}
               aria-label={muted || volume === 0 ? '取消静音' : '静音'}
+              aria-describedby={controlsHint ? 'player-controls-disabled-hint' : undefined}
+              title={controlsHint || undefined}
               aria-pressed={muted || volume === 0}
             >
               {muted || volume === 0 ? (
@@ -1061,6 +1102,8 @@ export default function PlayerPage() {
                 onChange={handleVolumeInput}
                 disabled={controlsDisabled}
                 aria-label="音量"
+                aria-describedby={controlsHint ? 'player-controls-disabled-hint' : undefined}
+                title={controlsHint || undefined}
               />
             </span>
             <div className="player-range-wrap" style={{ '--ratio': ratio }}>
@@ -1086,6 +1129,8 @@ export default function PlayerPage() {
                 onPointerLeave={() => setHoverPreview(null)}
                 disabled={controlsDisabled || duration <= 0}
                 style={{ '--progress': `${progressPercent}%` }}
+                aria-describedby={seekHint ? 'player-seek-disabled-hint' : undefined}
+                title={seekHint || undefined}
                 aria-label="播放进度"
                 aria-valuetext={duration > 0
                   ? `第 ${formatTime(currentTime)}，共 ${formatTime(duration)}`
@@ -1098,9 +1143,11 @@ export default function PlayerPage() {
               className="btn btn-small player-speed"
               onClick={cycleSpeed}
               disabled={controlsDisabled}
-              aria-label={`播放速度 ${SPEEDS[speedIndex]} 倍，点击切换`}
+              aria-label={`播放速度 ${PLAYER_SPEEDS[speedIndex]} 倍，点击切换`}
+              aria-describedby={controlsHint ? 'player-controls-disabled-hint' : undefined}
+              title={controlsHint || undefined}
             >
-              {SPEEDS[speedIndex]}×
+              {PLAYER_SPEEDS[speedIndex]}×
             </button>
             {pipAvailable ? (
               <button
@@ -1109,6 +1156,8 @@ export default function PlayerPage() {
                 onClick={togglePip}
                 disabled={controlsDisabled}
                 aria-label="画中画"
+                aria-describedby={controlsHint ? 'player-controls-disabled-hint' : undefined}
+                title={controlsHint || undefined}
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zm2 2v10h14V7zm7 2h7v6h-7z" /></svg>
               </button>
@@ -1119,6 +1168,8 @@ export default function PlayerPage() {
               onClick={toggleFullscreen}
               disabled={!playUrl}
               aria-label={isFullscreen ? '退出全屏' : '全屏'}
+              aria-describedby={fullscreenHint ? 'player-fullscreen-disabled-hint' : undefined}
+              title={fullscreenHint || undefined}
               aria-pressed={isFullscreen}
             >
               {isFullscreen ? (
@@ -1157,15 +1208,31 @@ export default function PlayerPage() {
             />
           </div>
           <div className="player-nav">
-            <button type="button" className="btn btn-secondary" onClick={() => switchEpisode(-1)} disabled={!canPrev}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => switchEpisode(-1)}
+              disabled={!canPrev}
+              aria-describedby={canPrev ? undefined : 'player-prev-hint'}
+              title={canPrev ? undefined : '已经是第一集，没有上一集了。'}
+            >
               上一集
             </button>
             <span className="player-episode-label">
               第 {seasonNumber} 季 · 第 {episodeNumber} 集
             </span>
-            <button type="button" className="btn btn-secondary" onClick={() => switchEpisode(1)} disabled={!canNext}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => switchEpisode(1)}
+              disabled={!canNext}
+              aria-describedby={canNext ? undefined : 'player-next-hint'}
+              title={canNext ? undefined : '已经是最后一集，没有下一集了。'}
+            >
               下一集
             </button>
+            <span id="player-prev-hint" className="sr-only">{describeEpisodeNavDisabled('prev', canPrev)}</span>
+            <span id="player-next-hint" className="sr-only">{describeEpisodeNavDisabled('next', canNext)}</span>
           </div>
         </div>
       </div>

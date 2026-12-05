@@ -24,6 +24,7 @@ import {
 } from '../models/schemas.js'
 import ruleDiagnosisService from '../services/ruleDiagnosisService.js'
 import { announceStatus } from '../utils/announcer.js'
+import { describeHealthInputDisabled, describeHealthStartDisabled } from '../utils/controlHints.js'
 
 /** 逐段展示的固定顺序；结论由服务层按实际执行结果提供。 */
 const STAGES = [
@@ -93,6 +94,9 @@ export default function RuleHealthCheck({ rule, onClose = () => {}, onResult = (
     navigate('/rules', { state: { focusRuleId: ruleId, fixTarget: fixTarget || '' } })
   }
 
+  const startHint = describeHealthStartDisabled(busy, keyword)
+  const inputHint = describeHealthInputDisabled(busy)
+
   return (
     <section className="health-panel" aria-label={`${RULE_HEALTH_PANEL_LABEL}：${rule && rule.name ? rule.name : ''}`}>
       <div className="health-panel-head">
@@ -126,16 +130,22 @@ export default function RuleHealthCheck({ rule, onClose = () => {}, onResult = (
           autoComplete="off"
           spellCheck={false}
           disabled={busy}
+          aria-describedby={inputHint ? `health-input-hint-${ruleId || 'unknown'}` : undefined}
+          title={inputHint || undefined}
         />
         <button
           type="button"
           className="btn btn-small btn-primary"
           onClick={handleStart}
-          disabled={busy || keyword.trim() === ''}
+          disabled={Boolean(startHint)}
+          aria-describedby={startHint ? `health-start-hint-${ruleId || 'unknown'}` : undefined}
+          title={startHint || undefined}
         >
           {busy ? RULE_HEALTH_BUSY : RULE_HEALTH_START}
         </button>
       </div>
+      <span id={`health-start-hint-${ruleId || 'unknown'}`} className="sr-only">{startHint}</span>
+      {inputHint ? <span id={`health-input-hint-${ruleId || 'unknown'}`} className="sr-only">{inputHint}</span> : null}
 
       {/* 全站 polite 区域负责播报完成结论；这里播报逐段进展。 */}
       <p className="health-live sr-only" aria-live="polite" aria-atomic="true">{progress}</p>

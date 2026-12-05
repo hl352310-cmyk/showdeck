@@ -12,6 +12,7 @@
  */
 
 import { getData as defaultGetData } from '../api/client.js'
+import { getSeasonEpisodes } from '../utils/episodes.js'
 import {
   RULE_HEALTH_DETAIL_EMPTY_DETAIL,
   RULE_HEALTH_DETAIL_EMPTY_HINT,
@@ -132,10 +133,12 @@ export function buildSearchConclusion(count) {
 /** 详情阶段结论：季 / 集数量，空结果给出定位建议。 */
 export function buildDetailConclusion(seasons) {
   const list = Array.isArray(seasons) ? seasons : []
-  const episodeCount = list.reduce((total, season) => {
-    const episodes = season && Array.isArray(season.episodes) ? season.episodes : []
-    return total + episodes.length
-  }, 0)
+  // 只用能展示的分集计数：解析器偶尔会把 null / 字符串塞进 episodes，
+  // 旧口径会把这些脏项算成「解析成功」，用户按提示去播放却发现一集都点不开。
+  const episodeCount = list.reduce(
+    (total, season) => total + getSeasonEpisodes(season).length,
+    0,
+  )
   if (list.length === 0 || episodeCount === 0) {
     return buildConclusion('detail', false, RULE_HEALTH_DETAIL_EMPTY_DETAIL, {
       fixHint: RULE_HEALTH_DETAIL_EMPTY_HINT,

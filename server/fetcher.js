@@ -141,6 +141,33 @@ function isPrivateIpv6(address) {
     }
     return true
   }
+  // NAT64 良知前缀 64:ff9b::/96（含本地实验前缀 64:ff9b:1::/48）把 IPv4 嵌在末尾 32 位。
+  // 与前端媒体地址校验保持同一口径：取出末尾两组还原成 IPv4 后判定，不按前缀整段放行。
+  if (value.startsWith('64:ff9b:')) {
+    const groups = value.split(':').filter(Boolean)
+    const tail = groups.slice(-2)
+    if (tail.length === 2 && tail.every((group) => /^[0-9a-f]{1,4}$/.test(group))) {
+      const octets = tail.flatMap((group) => {
+        const number = parseInt(group, 16)
+        return [(number >> 8) & 255, number & 255]
+      })
+      return isPrivateIpv4(octets.join('.'))
+    }
+    return true
+  }
+  // 已废弃但仍可能被系统接受的 IPv4 兼容写法：::192.168.1.1 → ::c0a8:101。
+  // 与前端媒体地址校验保持同一口径，还原末尾两组后再判断，未知 :: 短写法一律拒绝。
+  if (value.startsWith('::')) {
+    const groups = value.slice(2).split(':').filter(Boolean)
+    if (groups.length === 2 && groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) {
+      const octets = groups.flatMap((group) => {
+        const number = parseInt(group, 16)
+        return [(number >> 8) & 255, number & 255]
+      })
+      return isPrivateIpv4(octets.join('.'))
+    }
+    return true
+  }
   if (/^f[cd][0-9a-f]*:/.test(value)) return true // fc00::/7
   if (/^fe[89ab][0-9a-f]*:/.test(value)) return true // fe80::/10
   if (value.startsWith('2001:db8')) return true // 文档示例地址

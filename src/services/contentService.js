@@ -81,13 +81,18 @@ export function getCachedDrama(id) {
   return entry && entry.drama ? entry.drama : null
 }
 
+/** 缓存里的规则必须是带 id 的普通对象，否则详情页读 rule.id 会直接白屏。 */
+function isValidRule(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) && typeof value.id === 'string' && value.id !== ''
+}
+
 /** 按 id 读取这部剧对应的规则。 */
 export function getCachedRule(id) {
   if (!isSafeCacheKey(id)) {
     return null
   }
   const entry = readCache()[id]
-  return entry && entry.rule ? entry.rule : null
+  return entry && isValidRule(entry.rule) ? entry.rule : null
 }
 
 /** 按 id 读取这部剧的全部来源规则；老缓存没有 rules 字段时退回单条 rule。 */
@@ -99,10 +104,13 @@ export function getCachedRules(id) {
   if (!entry) {
     return []
   }
-  if (Array.isArray(entry.rules) && entry.rules.length > 0) {
-    return entry.rules
+  if (Array.isArray(entry.rules)) {
+    const valid = entry.rules.filter(isValidRule)
+    if (valid.length > 0) {
+      return valid
+    }
   }
-  return entry.rule ? [entry.rule] : []
+  return isValidRule(entry.rule) ? [entry.rule] : []
 }
 
 /** 读取某个来源已经解析过的季 / 集，用于播放页切换来源。 */

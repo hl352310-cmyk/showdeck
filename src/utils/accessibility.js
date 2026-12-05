@@ -7,6 +7,30 @@ function isPlainObject(value) {
 }
 
 /**
+ * 把季 / 集进度拼成自然的中文读屏片段。
+ * 旧做法无论字段是否齐全都套 formatEpisodeLabel，缺季时会念成「S0E3」、
+ * 缺集时会念成「S2E0」，读屏用户听到不存在的第 0 季 / 第 0 集。
+ * 两个字段齐全时仍保留熟悉的 S2E3 写法，与视觉标签一致。
+ */
+export function describeEpisodeProgress(season, episode) {
+  // 先取整再判有效性：0.5 集取整后是 0，不能念成「第 0 季 / 第 0 集」。
+  const safeSeason = Math.floor(Number(season))
+  const safeEpisode = Math.floor(Number(episode))
+  const hasSeason = Number.isFinite(safeSeason) && safeSeason > 0
+  const hasEpisode = Number.isFinite(safeEpisode) && safeEpisode > 0
+  if (hasSeason && hasEpisode) {
+    return formatEpisodeLabel(safeSeason, safeEpisode)
+  }
+  if (hasSeason) {
+    return `第 ${safeSeason} 季`
+  }
+  if (hasEpisode) {
+    return `第 ${safeEpisode} 集`
+  }
+  return ''
+}
+
+/**
  * 生成剧集卡片的完整读屏名称，避免 aria-label 只有剧名导致消歧信息被覆盖。
  * 依次包含：剧名、年份、地区、版本、季集、观看进度；缺失字段自动省略。
  *
@@ -47,12 +71,9 @@ export function buildDramaCardLabel(drama, progress) {
 
   const safeProgress = isPlainObject(progress) ? progress : null
   if (safeProgress) {
-    const season = Number(safeProgress.season)
-    const episode = Number(safeProgress.episode)
-    const hasSeason = Number.isFinite(season) && season > 0
-    const hasEpisode = Number.isFinite(episode) && episode > 0
-    if (hasSeason || hasEpisode) {
-      parts.push(formatEpisodeLabel(season, episode))
+    const episodeText = describeEpisodeProgress(safeProgress.season, safeProgress.episode)
+    if (episodeText) {
+      parts.push(episodeText)
     }
 
     if (safeProgress.completed) {
@@ -112,10 +133,9 @@ export function buildContinueCardLabel(entry) {
   const title = typeof safeEntry.title === 'string' ? safeEntry.title.trim() : ''
   const parts = [`继续观看《${title || '未命名剧集'}》`]
 
-  const season = Number(safeEntry.season)
-  const episode = Number(safeEntry.episode)
-  if ((Number.isFinite(season) && season > 0) || (Number.isFinite(episode) && episode > 0)) {
-    parts.push(formatEpisodeLabel(season, episode))
+  const episodeText = describeEpisodeProgress(safeEntry.season, safeEntry.episode)
+  if (episodeText) {
+    parts.push(episodeText)
   }
 
   if (safeEntry.completed) {

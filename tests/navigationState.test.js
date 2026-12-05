@@ -112,4 +112,13 @@ describe('切页读屏名称', () => {
     assert.equal(pageLabel('/play/d1/1/2'), '播放页')
     assert.equal(pageLabel('/unknown'), '页面')
   })
+
+  it('非字符串路径回退为通用页面名，不抛异常打断播报', () => {
+    for (const raw of [undefined, null, 42, {}, [], '/rules?x=1']) {
+      assert.doesNotThrow(() => pageLabel(raw))
+      assert.equal(typeof pageLabel(raw), 'string')
+    }
+    assert.equal(pageLabel(undefined), '页面')
+    assert.equal(pageLabel('/rules?x=1'), '规则页')
+  })
 })

@@ -80,6 +80,8 @@ describe('validateMediaUrl - SSRF 防护边界', () => {
   })
 
   it('RFC 5737 文档示例网段与抓取层口径一致地被拒绝', () => {
+    assertRejected('http://192.0.0.1/video.mp4', '内网') // IETF 协议分配段 192.0.0.0/24
+    assertRejected('http://192.0.0.9/subtitle.vtt', '内网')
     assertRejected('http://192.0.2.10/video.mp4', '内网')
     assertRejected('http://192.88.99.10/video.mp4', '内网')
     assertRejected('http://198.51.100.10/video.mp4', '内网')
@@ -93,6 +95,14 @@ describe('validateMediaUrl - SSRF 防护边界', () => {
     assertRejected('http://[::ffff:127.0.0.1]/video.mp4', '内网')
   })
 
+  it('IPv4 兼容 IPv6 写法里的内网地址被拒绝，公网写法放行', () => {
+    assertRejected('http://[::192.168.1.1]/video.mp4', '内网')
+    assertRejected('http://[::127.0.0.1]/video.mp4', '内网')
+    assertRejected('http://[::169.254.169.254]/latest/meta-data', '内网')
+    assert.equal(validateMediaUrl('http://[::8.8.8.8]/video.mp4').ok, true)
+    assertRejected('http://[::2]/video.mp4', '内网')
+  })
+
   it('IPv4 映射 IPv6 的十六进制写法也被拒绝（浏览器会归一化点分写法）', () => {
     assertRejected('http://[::ffff:c0a8:101]/video.mp4', '内网') // 192.168.1.1
     assertRejected('http://[::ffff:7f00:1]/video.mp4', '内网') // 127.0.0.1
@@ -100,6 +110,15 @@ describe('validateMediaUrl - SSRF 防护边界', () => {
     assertRejected('http://[0:0:0:0:0:ffff:c0a8:1]/video.mp4', '内网') // 192.168.0.1
     assertRejected('http://[::ffff:1234]/video.mp4', '内网') // 无法识别的映射形式同样拒绝
     assert.equal(validateMediaUrl('http://[::ffff:0808:0808]/video.mp4').ok, true) // 8.8.8.8 公网放行
+  })
+
+  it('NAT64 前缀里嵌入的内网 IPv4 也被拒绝', () => {
+    assertRejected('http://[64:ff9b::c0a8:101]/video.mp4', '内网') // 192.168.1.1
+    assertRejected('http://[64:ff9b::7f00:1]/video.mp4', '内网') // 127.0.0.1
+    assertRejected('http://[64:ff9b::a9fe:a9fe]/latest/meta-data', '内网') // 169.254.169.254
+    assertRejected('http://[64:ff9b:1::c0a8:101]/video.mp4', '内网') // 本地实验前缀
+    assertRejected('http://[64:ff9b::xyz]/video.mp4', '地址格式') // 畸形写法由 URL 解析器先行拒绝
+    assert.equal(validateMediaUrl('http://[64:ff9b::0808:0808]/video.mp4').ok, true) // 8.8.8.8 公网放行
   })
 
   it('结尾带点的本机 / 内网 / 元数据域名同样被拒绝', () => {

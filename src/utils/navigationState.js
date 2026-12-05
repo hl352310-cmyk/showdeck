@@ -81,28 +81,30 @@ export function clearSearchState() {
 
 /** 路径对应的中文页面名，供切页播报使用。 */
 export function pageLabel(pathname) {
-  if (pathname === '/') {
+  // 路由异常或从存储恢复的脏数据可能不是字符串，直接 startsWith 会抛错打断切页播报。
+  const path = typeof pathname === 'string' ? pathname : ''
+  if (path === '/') {
     return '首页'
   }
-  if (pathname.startsWith('/calendar')) {
+  if (path.startsWith('/calendar')) {
     return '日程页'
   }
-  if (pathname.startsWith('/rules/market')) {
+  if (path.startsWith('/rules/market')) {
     return '规则仓库页'
   }
-  if (pathname.startsWith('/rules/editor')) {
+  if (path.startsWith('/rules/editor')) {
     return '规则编辑器页'
   }
-  if (pathname.startsWith('/rules')) {
+  if (path.startsWith('/rules')) {
     return '规则页'
   }
-  if (pathname.startsWith('/settings')) {
+  if (path.startsWith('/settings')) {
     return '设置页'
   }
-  if (pathname.startsWith('/detail/')) {
+  if (path.startsWith('/detail/')) {
     return '详情页'
   }
-  if (pathname.startsWith('/play/')) {
+  if (path.startsWith('/play/')) {
     return '播放页'
   }
   return '页面'

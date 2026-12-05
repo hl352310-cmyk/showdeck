@@ -157,6 +157,22 @@ describe('搜索缓存容错', () => {
   })
 })
 
+describe('搜索缓存容错', () => {
+  it('写坏的规则缓存不会把字符串或 null 交给详情页', () => {
+    store.set(CACHE_KEY, JSON.stringify({
+      d1: {
+        drama: { id: 'd1', title: '剧名' },
+        rule: '坏规则',
+        rules: [null, '坏规则', 42, { id: 'r2', name: '可用规则' }],
+      },
+      d2: { drama: { id: 'd2' }, rule: null, rules: [null, { name: '缺少 id' }] },
+    }))
+    assert.equal(getCachedRule('d1'), null)
+    assert.deepEqual(getCachedRules('d1').map((item) => item.id), ['r2'])
+    assert.deepEqual(getCachedRules('d2'), [])
+  })
+})
+
 describe('resolvePlayUrl 安全边界', () => {
   it('集内直链直接返回规范化地址，不安全地址拒绝', async () => {
     const safe = await resolvePlayUrl({ playUrl: 'https://Example.com:443/video.mp4' }, null)

@@ -77,6 +77,36 @@ describe('resolvePublicTarget 的 SSRF 边界', () => {
     })
   })
 
+  it('拒绝 IPv4 兼容 IPv6 写法里的内网地址，放行公网写法', async () => {
+    await inProduction(async () => {
+      for (const target of [
+        'http://[::192.168.1.1]/',
+        'http://[::127.0.0.1]/',
+        'http://[::169.254.169.254]/',
+      ]) {
+        await expectFetchError(() => resolvePublicTarget(target), 'unsafe-target')
+      }
+      const publicTarget = await resolvePublicTarget('http://[::8.8.8.8]/')
+      assert.equal(net.isIP(publicTarget.url.hostname.slice(1, -1)), 6)
+    })
+  })
+
+  it('拒绝 NAT64 前缀里嵌入的内网 IPv4，放行公网映射写法', async () => {
+    await inProduction(async () => {
+      for (const target of [
+        'http://[64:ff9b::c0a8:101]/',
+        'http://[64:ff9b::7f00:1]/',
+        'http://[64:ff9b::a9fe:a9fe]/',
+        'http://[64:ff9b:1::c0a8:101]/',
+      ]) {
+        await expectFetchError(() => resolvePublicTarget(target), 'unsafe-target')
+      }
+      await expectFetchError(() => resolvePublicTarget('http://[64:ff9b::xyz]/'), 'invalid-url')
+      const publicTarget = await resolvePublicTarget('http://[64:ff9b::0808:0808]/')
+      assert.equal(net.isIP(publicTarget.url.hostname.slice(1, -1)), 6)
+    })
+  })
+
   it('拒绝 RFC 5737 文档示例网段', async () => {
     await inProduction(async () => {
       const targets = [
